@@ -5,6 +5,8 @@ Stack: Isaac Sim 5.1, Isaac Lab 2.3.2, robot_lab 2.3.2, image `sha256:b52a5210�
 Detailed rules are in the task protocols: [TASK_T1.md](TASK_T1.md), [T2_reach_low_high_protocol.md](T2_reach_low_high_protocol.md),
 [T3_walk_and_reach_protocol.md](T3_walk_and_reach_protocol.md). This page is the summary.
 
+**v1.2 work in progress:** [BASELINE_REWARD_PPO.md](BASELINE_REWARD_PPO.md) defines the shared reward/PPO and [TASK_T4.md](TASK_T4.md) defines payload training. Preserve T3 D44 (T1 observation); the new decisions are D45 (wheel yaw closure), D46 (0.30 m moving floor), D47 (invalid-goal handling), D48 (eval set v6). The original implementation request's D44–D47 references are superseded by these labels. Acceptance gates, v6 artifacts and the new train-t3 regression reference are pending; v1.1 remains the validated release.
+
 ## 1. What all tasks share
 
 **Action (22 dims).** 12 leg and 6 arm channels are joint position offsets (rad) from the nominal pose,
@@ -82,10 +84,10 @@ T1 regenerates its targets deterministically from seed 1101 (reproducibility is 
 
 | Item | Status |
 |---|---|
-| Wheel yaw authority (T3 open item 12) | In the scripted test, open-loop wheel speeds produce no yaw. Cause unknown; waiting for the original developer. Does not block this release. |
+| Wheel yaw authority (T3 open item 12) | Closed by D45: developer confirms physical turning is possible; his RL controller did not learn it. Scripted skid validation produced no yaw; policies may step to turn (WP5 caveat). |
 | A10 (T1 vs T3 consistency) | Blocked until a trained policy exists. |
 | E-DR (domain-randomized evaluation) | Deferred until WP1 defines the randomization config. |
-| Payload ξ (T3 open item 13) | Added with T4 as a separate privileged observation group; the policy observation layout does not change. |
+| Payload ξ (T3 open item 13; suite payload decision) | Closed scientifically by TASK_T4.md: pure DR; actor and critic share the unchanged 95-d policy group, with no payload group or dataset annotations. Implementation pending. |
 
 ## 6. Version history
 

@@ -1,7 +1,7 @@
 """Build the fixed T3 evaluation set (protocol v0.3 §7.4). CPU only, no SimulationApp.
 
 Inputs (hash-checked): T1 evaluation targets (seed 1101), frozen T2 map (T2 eval set regenerated, seed 2026),
-T3 evaluation goal pool. Writes t3_eval_set_v5.npz and .json to --out.
+T3 evaluation goal pool. Writes t3_eval_set_v6.npz and .json to --out.
 
 Run: LAUNCH_TASK=t3 evaluation/diagnostics/launch.sh cpu eval-set 1800 evaluation/build_t3_eval_set.py \
        --pool /workspace/<run>/artifacts/t3_pool_eval.npz --out /t1-run/artifacts
@@ -15,7 +15,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from measure_t3 import FROZEN_MAP, module  # noqa: E402  (imports usd_loader first)
+from measure_t3 import FROZEN_MAP, load_model, module  # noqa: E402  (imports usd_loader first)
 import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +43,22 @@ def inputs(t1_path, map_path, pool_path):
     return t1, t2, pool_arrays
 
 
+def clearance_check():
+    """Same fallback path certification as the runtime, using the unchanged composed asset."""
+    P = module("walk_reach.protocol")
+    checker = module("walk_reach.pool").Checker(load_model())
+
+    def valid(start, goal, step, source_mode, goal_mode):
+        if step:
+            return True
+        a, b = start.cpu().numpy(), goal.cpu().numpy()
+        margins = P.T1_CLEARANCE_MARGINS_M if 2 in (source_mode, goal_mode) else P.CLEARANCE_MARGINS_M
+        return (checker.point(a[:6], a[6:], margins) is None
+                and checker.point(b[:6], b[6:], margins) is None
+                and checker.segment(a, b, margins)[0] is None)
+    return valid
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -52,11 +68,11 @@ def main():
     args = ap.parse_args()
     E = module("walk_reach.eval_set")
     pool = module("walk_reach.pool")
-    arrays, meta = E.build(*inputs(args.t1_targets, args.map, args.pool))
+    arrays, meta = E.build(*inputs(args.t1_targets, args.map, args.pool), clearance=clearance_check())
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out / "t3_eval_set_v5.npz", metadata=json.dumps(meta), **arrays)
-    (out / "t3_eval_set_v5.json").write_text(json.dumps(meta, indent=1))
+    np.savez_compressed(out / "t3_eval_set_v6.npz", metadata=json.dumps(meta), **arrays)
+    (out / "t3_eval_set_v6.json").write_text(json.dumps(meta, indent=1))
     print(json.dumps({k: v for k, v in meta.items() if k != "t1_target_ids"}, indent=1))
     assert pool.digest(arrays) == meta["eval_set_sha256"]
 

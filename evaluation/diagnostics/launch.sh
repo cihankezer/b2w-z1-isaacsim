@@ -19,6 +19,9 @@ chmod -R 777 "$RUN"  # this new run directory only; the container runs as UID 12
 CMD=(docker run --rm --name "$NAME" --shm-size=2g --stop-timeout 10 --entrypoint /isaac-sim/python.sh
      --mount "type=bind,src=$ROOT,dst=/workspace,readonly" --mount "type=bind,src=$RUN,dst=/t1-run"
      -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONUNBUFFERED=1 -e T1_IMAGE_ID="$IMAGE_ID" -e T1_IMAGE_TAG="$IMAGE_TAG")
+# The suite's exact CPU clearance checks solve many small problems. Avoid a BLAS/OpenMP pool per
+# tiny solve; match the existing CPU measurement scripts. These are runtime resource limits, not PPO knobs.
+CMD+=(-e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 -e MKL_NUM_THREADS=1)
 # T1 robot asset (container path under /workspace); unset -> config default robots_usd/b2w_z1_gripper.usd
 [ -n "${B2W_Z1_GRIPPER_USD:-}" ] && CMD+=(-e B2W_Z1_GRIPPER_USD="$B2W_Z1_GRIPPER_USD")
 [ -n "${B2W_Z1_USD:-}" ] && CMD+=(-e B2W_Z1_USD="$B2W_Z1_USD")
@@ -32,7 +35,7 @@ if [ "$MODE" = gpu ]; then
         --mount "type=bind,src=$RUN/cache/config,dst=/isaac-sim/.nvidia-omniverse/config"
         --mount "type=bind,src=$RUN/cache/data,dst=/isaac-sim/.local/share/ov/data"
         --mount "type=bind,src=$RUN/cache/pkg,dst=/isaac-sim/.local/share/ov/pkg"
-        -w /workspace/repos/robot_lab)
+        -w "${LAUNCH_WORKDIR:-/workspace/repos/robot_lab}")
 else
   CMD+=(--network none -w /workspace)
 fi
@@ -46,9 +49,11 @@ T2_FILES=()
   evaluation/reachability_t2.py tests/test_t2.py docs/protocols/T2_reach_low_high_protocol.md)
 [ "$TASK" = t3 ] && T2_FILES=(training/robot_lab_overlay/source/robot_lab/robot_lab/tasks/manager_based/manipulation/reach_height/*.py
   training/robot_lab_overlay/source/robot_lab/robot_lab/tasks/manager_based/manipulation/walk_reach/*.py
+  training/robot_lab_overlay/source/robot_lab/robot_lab/tasks/manager_based/manipulation/walk_reach/agents/*.py
   training/robot_lab_overlay/source/robot_lab/robot_lab/tasks/manager_based/manipulation/walk_reach/data/*
-  evaluation/measure_t3.py evaluation/build_t3_pool.py evaluation/build_t3_eval_set.py evaluation/t3_*.py tests/test_t3.py
-  docs/protocols/T3_walk_and_reach_protocol.md)
+  evaluation/measure_t3.py evaluation/build_t3_pool.py evaluation/build_t3_eval_set.py evaluation/t3_*.py tests/test_t3*.py
+  tests/test_suite_reward.py docs/protocols/T3_walk_and_reach_protocol.md
+  docs/protocols/BASELINE_REWARD_PPO.md docs/protocols/TASK_T4.md)
 ( cd "$ROOT" && printf '%s\n' "$SCRIPT" evaluation/diagnostics/*.py evaluation/diagnostics/launch.sh \
     evaluation/eval_t1.py evaluation/diagnose_t1_standing.py $TASK_DIR/*.py tests/test_t1*.py docs/protocols/TASK_T1.md "${T2_FILES[@]}" \
   | sort -u | xargs cp --parents -t "$RUN/source/" )

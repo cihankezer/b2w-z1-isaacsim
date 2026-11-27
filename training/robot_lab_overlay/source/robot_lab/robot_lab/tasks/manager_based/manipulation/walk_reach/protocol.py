@@ -1,4 +1,4 @@
-"""T3 protocol constants (docs/protocols/T3_walk_and_reach_protocol.md, v0.9).
+"""T3 protocol constants (docs/protocols/T3_walk_and_reach_protocol.md, v1.2 / D45–D48).
 
 Units: metres, radians, seconds. Quaternions wxyz. Frames: F_T (target frame: origin at base x/y and
 terrain + h_T, yaw of the base, z up), F_H (heading frame for velocities), B (base_link).
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..reach_height import protocol as T2P
 
-VERSION = "0.9.0"   # protocol v0.9 (benchmark-suite-v1.1; final except open item 12)
+VERSION = "1.2.0"   # D45–D48; acceptance status is recorded in the protocol
 BENCHMARK = "T3-WALK-REACH"
 ROBOT_VARIANT = "B2W"
 
@@ -92,6 +92,7 @@ SEGMENT_SAMPLES = 20
 MAX_TRIES = 20
 Z_MIN_M = 0.05
 Z_MIN_MOVING_M = 0.10
+Z_MIN_MOVING_V12_M = 0.30  # D46: enabled by the full T3 preset; legacy presets keep their original path
 WHEEL_EXCLUSION_M = 0.15
 
 # §6.4 Coverage reference region (VBC sampling ranges, B1 + Z1)
@@ -109,6 +110,7 @@ SCENARIOS = ("S1", "S3", "S4")
 S1_SCHEDULE = dict(points=2, hold_s=5.0, scored_last_s=2.0)      # T1 fixed targets (TASK_T1 1.0.0)
 S3_SCHEDULE = dict(points=1, hold_s=10.0, scored_last_s=1.0)     # T2 (EPISODE_S = 10, HOLD_S = 1.0)
 S3_BANDS = ("low", "high")
+S3_MOVING_BANDS = ("mid", "high")  # D48: 32 each; V0 retains S3_BANDS
 VELOCITY_TRANSIENT_S = 1.0
 SETTLE_TOLERANCE = dict(vx=0.1, wz=0.1, duration_s=0.5)
 SUCCESS_POSITION_M = 0.05
@@ -130,7 +132,7 @@ POOL_SIZES = dict(train=dict(M1=15000, M2=7500, M3=7500, successors=8, max_candi
 # All artifacts (v0.3 and v0.4) are listed with path, size and SHA-256 in data/artifacts_manifest.json.
 POOL_FILES = dict(train="diag-pool-v4-train-20261123T130844Z-d65b4fdb/artifacts/t3_pool_train.npz",
                   eval="diag-pool-v4-eval-20261123T130847Z-ff4cfa08/artifacts/t3_pool_eval.npz")
-EVAL_SET_FILE = "diag-eval-set-v5-20261124T073730Z-cf80791b/artifacts/t3_eval_set_v5.npz"   # v5: S1 from T1 2.0.0 (v4 superseded)
+EVAL_SET_FILE = "diag-v12-eval-set-v6-20261126T105553Z-4b0127c0/artifacts/t3_eval_set_v6.npz"   # D48: v6 candidate; acceptance recorded in protocol
 TRAIN_POOL_SHA256 = "6e4a18f7fc531e1cb9799efa99c0dee9f63ff9e222a766f0a3cc5118fc270c70"
 EVAL_POOL_SHA256 = "86b45c40638009b40250d92595b6f3697bfe55543c7bebf365d59f923001d911"
-EVAL_SET_SHA256 = "0a7dd22d8d7bf3fcee335b70e658d12b990d52399c0c8f07c0fd0bf6cd0d4151"
+EVAL_SET_SHA256 = "e300fcda66717e8857c4e33476926806731703bb1bf9600817e137d99902d9fe"

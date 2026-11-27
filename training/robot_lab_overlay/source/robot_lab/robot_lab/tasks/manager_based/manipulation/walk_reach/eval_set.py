@@ -1,4 +1,4 @@
-"""Fixed T3 evaluation set (protocol v0.3 §7). CPU: numpy + torch (FK on CPU). No Isaac Lab import.
+"""Fixed T3 evaluation set v6 (D48). CPU: numpy + torch (FK on CPU). No Isaac Lab import.
 
 Inputs (all pinned by hash): the T1 evaluation target set (seed 1101), the frozen T2 map (the T2 evaluation
 set is regenerated from it with seed 2026 and must match T2's EVAL_SET_SHA256), the T3 evaluation goal pool
@@ -7,7 +7,7 @@ set is regenerated from it with seed 2026 and must match T2's EVAL_SET_SHA256), 
 Scenario contents (targets in F_T, TCP frame, step targets as in the source task, decision D15):
   S1  2 T1 fixed targets, 5 s each, last 2 s scored. First points cycle through a seeded permutation of the
       valid T1 targets (so (V0, S1) first points are T1 targets with T1's schedule, A10); second point random.
-  S3  1 T2 evaluation target, 10 s, last 1 s scored; episodes alternate low / high band.
+  S3  1 T2 evaluation target, 10 s, last 1 s scored; low/high in V0, mid/high in moving cells (32 each).
   S4  goal-node chain on the evaluation pool from home: T_traj ~ U[1, 3] s (20 % steps), hold ~ U[0.5, 2] s,
       §6.3 check 3 online as in training; filled to the 10 s test phase.
 Filters (v0.4, D28): S1 uses T1's evaluation targets unfiltered except by the moving-cell rules (§6.3 check 3);
@@ -20,7 +20,8 @@ from scipy.spatial.transform import Rotation
 
 from ..reach_height import protocol as T2P
 from . import protocol as P
-from .goals import moving_ok_positions, moving_reason
+from .goals import GoalPool, moving_ok_positions, moving_reason
+from .fallback import EligibleFallback
 from .kinematics import ArmFK, interpolate
 from .pool import digest, target_reason
 
@@ -74,31 +75,36 @@ def valid_positions(p_T, moving, z_min=True):
     ok = np.array([r is None for r in target_reason(p_T)]) if z_min else np.ones(len(p_T), dtype=bool)
     if moving:
         wheels = torch.tensor(P.WHEEL_CONTACT_T_XY, dtype=torch.float32)
-        ok &= moving_ok_positions(torch.as_tensor(p_T, dtype=torch.float32), wheels).numpy()
+        ok &= moving_ok_positions(torch.as_tensor(p_T, dtype=torch.float32), wheels,
+                                  min_height_m=P.Z_MIN_MOVING_V12_M).numpy()
     return ok
 
 
-def s4_chain(pool_arrays, rng, moving, fk, wheels):
+def s4_chain(pool_arrays, rng, moving, fk, wheels, fallback):
     """Goal-node chain from home filling TEST_S. Returns nodes, T_traj, hold (padded to S4_MAX_SEGMENTS)."""
     g_all = torch.as_tensor(np.c_[pool_arrays["q_arm"], pool_arrays["b"]], dtype=torch.float32)
     succ = pool_arrays["successors"]
     s = torch.linspace(0, 1, P.SEGMENT_SAMPLES)
     nodes, T, H = [], [], []
     node, t = 0, 0.0
+    queued = []
     while t < P.TEST_S - 1e-9 and len(nodes) < S4_MAX_SEGMENTS:
-        cur_bad = moving and not bool(moving_reason(fk, g_all[node][None], wheels)[0])
-        for _ in range(P.MAX_TRIES):
+        cur_bad = moving and not bool(moving_reason(fk, g_all[node][None], wheels,
+                                                    min_height_m=P.Z_MIN_MOVING_V12_M)[0])
+        for _ in range(P.MAX_TRIES if not queued else 0):
             options = succ[node][succ[node] >= 0]
             j = int(rng.choice(options))
             step = cur_bad or rng.random() < P.STEP_FRACTION
             if moving:
                 pts = interpolate(g_all[node][None].expand(P.SEGMENT_SAMPLES, -1), g_all[j][None].expand(P.SEGMENT_SAMPLES, -1), s)
-                ok = moving_reason(fk, pts, wheels)
+                ok = moving_reason(fk, pts, wheels, min_height_m=P.Z_MIN_MOVING_V12_M)
                 if not bool(ok[-1] if step else ok.all()):
                     continue
             break
-        else:                                  # no valid draw: hold the current goal for one more hold time
-            j, step = node, True
+        else:
+            if not queued:
+                queued = fallback.route(g_all[node], 1, moving, cur_bad, int(pool_arrays["mode"][node]))
+            j, step = queued.pop(0)
         T_traj = 0.0 if step else float(rng.uniform(*P.T_TRAJ_S))
         hold = float(rng.uniform(*P.HOLD_S))
         nodes.append(j); T.append(T_traj); H.append(hold)
@@ -107,19 +113,22 @@ def s4_chain(pool_arrays, rng, moving, fk, wheels):
     return np.r_[nodes, [-1] * pad], np.r_[T, [np.nan] * pad], np.r_[H, [np.nan] * pad]
 
 
-def build(t1_data, t2_arrays, pool_arrays, seed=P.EVAL_SET_SEED, n=P.EPISODES_PER_CELL):
+def build(t1_data, t2_arrays, pool_arrays, seed=P.EVAL_SET_SEED, n=P.EPISODES_PER_CELL, clearance=None):
     """Returns (arrays, meta). Arrays have one row per episode."""
     fk = ArmFK("cpu")
     wheels = torch.tensor(P.WHEEL_CONTACT_T_XY, dtype=torch.float32)
     t1_ids, t1_poses = t1_targets_T(t1_data)
     t2_poses = t2_targets_T(t2_arrays)
-    s3_bands = [T2P.BAND_NAMES.index(b) for b in P.S3_BANDS]
+    fallback = EligibleFallback(GoalPool(pool_arrays, modes=(1,)), fk, torch.Generator().manual_seed(seed),
+                                (1.0, 0.0, 0.0), P.Z_MIN_MOVING_V12_M, clearance)
     rows = dict(cell_V=[], cell_S=[], episode_index=[], cmd=[], target_T=[], source_id=[], band=[],
                 s4_nodes=[], s4_T_traj=[], s4_hold=[])
     excluded = {}
     for c, (v, cmd, scen) in enumerate(cells()):
         rng = np.random.default_rng([seed, c])
         moving = cmd != (0.0, 0.0)
+        band_names = P.S3_MOVING_BANDS if moving else P.S3_BANDS
+        s3_bands = [T2P.BAND_NAMES.index(b) for b in band_names]
         for e in range(n):
             target = np.full((2, 7), np.nan)
             src, band = [-1, -1], -1
@@ -137,25 +146,28 @@ def build(t1_data, t2_arrays, pool_arrays, seed=P.EVAL_SET_SEED, n=P.EPISODES_PE
                 if e == 0:
                     ok = valid_positions(t2_poses[:, :3], moving)
                     lists = {b: rng.permutation(np.flatnonzero(ok & (np.asarray(t2_arrays["band"]) == b))) for b in s3_bands}
-                    excluded[f"{v}-S3"] = {P.S3_BANDS[i]: int((~ok & (np.asarray(t2_arrays["band"]) == b)).sum())
+                    excluded[f"{v}-S3"] = {band_names[i]: int((~ok & (np.asarray(t2_arrays["band"]) == b)).sum())
                                            for i, b in enumerate(s3_bands)}
                 b = s3_bands[e % 2]
                 k = int(lists[b][e // 2])
                 target[0], src, band = t2_poses[k], [k, -1], b
             else:
-                nodes, T, H = s4_chain(pool_arrays, rng, moving, fk, wheels)
+                nodes, T, H = s4_chain(pool_arrays, rng, moving, fk, wheels, fallback)
             rows["cell_V"].append(v); rows["cell_S"].append(scen); rows["episode_index"].append(e)
             rows["cmd"].append(cmd); rows["target_T"].append(target); rows["source_id"].append(src)
             rows["band"].append(band); rows["s4_nodes"].append(nodes); rows["s4_T_traj"].append(T); rows["s4_hold"].append(H)
     arrays = {k: np.asarray(v) if k not in ("cell_V", "cell_S") else np.asarray(v, dtype="U2") for k, v in rows.items()}
     arrays["cmd"] = arrays["cmd"].astype(float)
     arrays["s4_nodes"] = arrays["s4_nodes"].astype(np.int64)
-    meta = dict(benchmark=P.BENCHMARK, protocol_version=P.VERSION, version="t3_eval_set_v5", seed=int(seed),
+    meta = dict(benchmark=P.BENCHMARK, protocol_version=P.VERSION, version="t3_eval_set_v6", seed=int(seed),
                 episodes_per_cell=int(n), cells=[[v, list(cmd), s] for v, cmd, s in cells()],
                 p_home_T=list(P.P_HOME_T), settle_s=P.SETTLE_S, test_s=P.TEST_S,
                 s1_schedule=P.S1_SCHEDULE, s3_schedule=P.S3_SCHEDULE, frame="F_T", tcp_offset_m=list(P.TCP_OFFSET_M),
                 t1_targets_sha256=P.T1_EVAL_TARGETS_SHA256, t1_target_ids=t1_ids,
                 t2_eval_set_sha256=P.T2_EVAL_SET_SHA256, t2_map_sha256=P.T2_MAP_SHA256,
-                eval_pool_sha256=digest(pool_arrays), excluded_by_validity=excluded)
+                eval_pool_sha256=digest(pool_arrays), excluded_by_validity=excluded,
+                moving_min_height_m=P.Z_MIN_MOVING_V12_M,
+                s3_moving_bands=P.S3_MOVING_BANDS, s3_standing_bands=P.S3_BANDS,
+                t1_points_below_moving_min=int((t1_poses[:, 2] + P.H_T_M < P.Z_MIN_MOVING_V12_M).sum()))
     meta["eval_set_sha256"] = digest(arrays)
     return arrays, meta

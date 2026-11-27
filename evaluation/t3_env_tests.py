@@ -163,6 +163,8 @@ def speed(env, mods, result, torch, np, task, steps, warmup=20):
         cmd_t = env.command_manager.get_term(mods["runtime"].COMMAND)
         visited = torch.zeros(len(cmd_t.pool.mode), dtype=torch.bool, device=dev)
     seen = [0]
+    moving_below_min = torch.zeros((), dtype=torch.long, device=dev)
+    moving_height_min = torch.full((), float("inf"), device=dev)
 
     def run(k):
         torch.cuda.synchronize()
@@ -170,7 +172,12 @@ def speed(env, mods, result, torch, np, task, steps, warmup=20):
         for _ in range(k):
             env.step(zero)
             if task == "t3":
-                standing.add_((env.command_manager.get_command("base_velocity") == 0).all(dim=1).sum())
+                moving = (env.command_manager.get_command("base_velocity") != 0).any(dim=1)
+                standing.add_((~moving).sum())
+                height = cmd_t.target_height()
+                moving_below_min.add_((moving & (height < cmd_t.cfg.moving_min_height_m - 1e-6)).sum())
+                moving_height_min.copy_(torch.minimum(moving_height_min,
+                    torch.where(moving, height, torch.full_like(height, float("inf"))).min()))
                 visited[cmd_t.sampler.goal_node] = True
                 seen[0] += n
             for name in counts:
@@ -207,6 +214,12 @@ def speed(env, mods, result, torch, np, task, steps, warmup=20):
             pool_goals_by_mode={f"M{m}": int((cmd.pool.mode == m).sum()) for m in (1, 2, 3)})
         result["stranding"]["sim_steps"] = steps + warmup + k
         result["stranding"]["sim_time_s_per_env"] = (steps + warmup + k) * env.step_dt
+        result["moving_height"] = dict(minimum_config_m=cmd.cfg.moving_min_height_m,
+                                       minimum_emitted_m=float(moving_height_min),
+                                       below_min_env_steps=int(moving_below_min))
+        result["stranding"]["report_required"] = bool(c["draw_exhausted"] or any(
+            c[key] / max(c["transitions"], 1) > 0.01 for key in
+            ("rule_step_goal_only", "rule_forced_step_current_bad", "rule_recheck_forced_step")))
     result["terminations"] = counts
 
 
@@ -217,7 +230,7 @@ def main():
     ap.add_argument("--num-envs", type=int, default=4096)
     ap.add_argument("--steps", type=int, default=200)
     ap.add_argument("--warmup", type=int, default=20)
-    ap.add_argument("--preset", choices=("train-t1", "train-t1t2", "train-t3"), default=None)
+    ap.add_argument("--preset", choices=("train-t1", "train-t1t2", "train-t3", "train-t4s", "train-t4"), default=None)
     ap.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(ap)
@@ -251,7 +264,9 @@ def main():
             task = ("RobotLab-Isaac-T3-WalkReach-Eval-Unitree-B2W-Z1-v0" if args.phase == "checks"
                     else {"train-t1": "RobotLab-Isaac-Suite-Train-T1-Unitree-B2W-Z1-v0",
                           "train-t1t2": "RobotLab-Isaac-Suite-Train-T1T2-Unitree-B2W-Z1-v0",
-                          "train-t3": "RobotLab-Isaac-Suite-Train-T3-Unitree-B2W-Z1-v0"}.get(
+                          "train-t3": "RobotLab-Isaac-Suite-Train-T3-Unitree-B2W-Z1-v0",
+                          "train-t4s": "RobotLab-Isaac-Suite-Train-T4S-Unitree-B2W-Z1-v0",
+                          "train-t4": "RobotLab-Isaac-Suite-Train-T4-Unitree-B2W-Z1-v0"}.get(
                         args.preset, "RobotLab-Isaac-T3-WalkReach-Unitree-B2W-Z1-v0"))
             cfg.scene.num_envs = 5 if args.phase == "checks" else args.num_envs
             result["protocol_version"] = mods["protocol"].VERSION

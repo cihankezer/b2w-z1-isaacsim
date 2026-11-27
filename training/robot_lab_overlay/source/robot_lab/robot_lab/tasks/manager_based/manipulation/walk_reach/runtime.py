@@ -94,8 +94,19 @@ class WalkReachTargetCommand(CommandTerm):
         self.pool = GOALS.GoalPool(arrays, dev, modes=modes)
         self.generator = torch.Generator(device=dev)
         self.generator.manual_seed(cfg.seed)
+        # T4 only (TASK_T4.md §6): payload goal/segment filter; absent for every other preset.
+        payload = getattr(env.cfg, "payload", None)
+        self.payload_filter = None
+        if payload is not None and payload.enabled and payload.filter_goals:
+            from .payload_runtime import goal_filter
+            self.payload_filter = goal_filter(env, payload, self.pool_sha256, dev)
         self.sampler = GOALS.GoalSampler(self.pool, n, dev, generator=self.generator, fk=self.fk,
-                                         mode_weights=cfg.mode_weights, fallback_step=cfg.fallback_step)
+                                         mode_weights=cfg.mode_weights, fallback_step=cfg.fallback_step,
+                                         moving_min_height_m=cfg.moving_min_height_m,
+                                         guaranteed_fallback=cfg.guaranteed_fallback,
+                                         fallback_clearance=self._fallback_clearance,
+                                         payload_filter=self.payload_filter)
+        self._fallback_checker = None
         home = self.pool.g[self.pool.home][None]
         self.home_T = [x[0] for x in self.fk.tcp_pose(home[:, :6], home[:, 6:])]
         # Evaluation schedule per env (kind 0 = training sampler, 1 = step points S1/S3, 2 = goal chain S4).
@@ -129,6 +140,23 @@ class WalkReachTargetCommand(CommandTerm):
     def target_height(self):
         """Target height above the terrain (flat: env origin z)."""
         return self.position_w[:, 2] - self._env.scene.env_origins[:, 2]
+
+    def _fallback_clearance(self, start, goal, step, source_mode, goal_mode):
+        """Certify non-stored interpolated fallback paths with the existing leg/clearance model.
+
+        Steps send only their already certified pool goal, as in D16/D43. No surrogate geometry is used.
+        """
+        if step:
+            return True
+        if self._fallback_checker is None:
+            model = self._env.termination_manager.get_term_cfg("ground_clearance").func.model
+            self._fallback_checker = POOL.Checker(model)
+        a, b = start.cpu().numpy(), goal.cpu().numpy()
+        margins = P.T1_CLEARANCE_MARGINS_M if 2 in (source_mode, goal_mode) else P.CLEARANCE_MARGINS_M
+        checker = self._fallback_checker
+        return (checker.point(a[:6], a[6:], margins) is None
+                and checker.point(b[:6], b[6:], margins) is None
+                and checker.segment(a, b, margins)[0] is None)
 
     # evaluation hook --------------------------------------------------------
     def assign(self, env_ids, scenario, target_T=None, chain_g=None, chain_T=None, chain_H=None):
@@ -248,6 +276,8 @@ class WalkReachTargetCommandCfg(CommandTermCfg):
     seed: int = P.TRAIN_POOL_SEED
     mode_weights: tuple = P.MODE_WEIGHTS         # (M1, M2, M3) draw weights; training preset parameter (D42)
     fallback_step: bool = False                  # D43: step to any goal of the drawn mode when no successor has it
+    moving_min_height_m: float = P.Z_MIN_MOVING_M
+    guaranteed_fallback: bool = False            # D47, enabled only in train-t3 and its payload derivative
 
 
 # ---------------------------------------------------------------- termination reasons (§4.3, D21)

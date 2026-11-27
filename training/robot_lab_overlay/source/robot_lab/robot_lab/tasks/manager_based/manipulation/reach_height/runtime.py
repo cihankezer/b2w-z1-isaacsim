@@ -143,6 +143,10 @@ class IllegalContact(ManagerTermBase):
         super().__init__(cfg, env)
         self.reasons = [[] for _ in range(env.num_envs)]
         self._with_reasons = set()
+        # Sensor topology/order is fixed after scene initialization. body_names fetches the
+        # entire PhysX prim-path list; repeating that lookup per selected body dominates random
+        # action training at 4096 envs. Cache only immutable names, never forces or decisions.
+        self._sensor_body_names = tuple(env.scene.sensors[cfg.params["sensor_cfg"].name].body_names)
 
     def __call__(self, env, threshold, sensor_cfg):
         sensor = env.scene.sensors[sensor_cfg.name]
@@ -153,8 +157,9 @@ class IllegalContact(ManagerTermBase):
         self._with_reasons.clear()
         hit = out.nonzero(as_tuple=True)[0].tolist()
         if hit:
-            names = [sensor.body_names[j] for j in (sensor_cfg.body_ids if not isinstance(sensor_cfg.body_ids, slice)
-                                                    else range(len(sensor.body_names)))]
+            names = [self._sensor_body_names[j] for j in (
+                sensor_cfg.body_ids if not isinstance(sensor_cfg.body_ids, slice)
+                else range(len(self._sensor_body_names)))]
             rows = force[hit].cpu().numpy()
             for i, row in zip(hit, rows):
                 self.reasons[i] = [n for n, f in zip(names, row) if f]
@@ -165,9 +170,10 @@ class IllegalContact(ManagerTermBase):
 class GroundClearance(ManagerTermBase):
     """D10: any non-wheel collider < margin above the ground terminates.
 
-    Broad phase on all envs in torch: lowest corner of each collider's local AABB in W (the same gate T1
-    uses before measuring). Exact narrow phase (T1 UsdArmKinematics.clearance_report, hpp-fcl, CPU) only
-    for flagged envs; rows classified broad_phase_false_positive do not terminate (as T1).
+    Preserve the existing float32 environment gate. Test candidate collider bounds and physical
+    surface support on the GPU in float64. Near numeric thresholds use the unchanged CPU tests
+    with body-level GPU culling (extra 5 mm guard). S3 only consumes ground rows, so unrelated
+    self-pair calculations are omitted. No debounce: termination remains immediate.
     """
 
     def __init__(self, cfg, env):
@@ -191,21 +197,69 @@ class GroundClearance(ManagerTermBase):
         self.profile = False
         self.stats = dict(calls=0, flagged_envs=0, flagged_max=0, narrow_checks=0, broad_s=0.0, narrow_s=0.0)
         self._with_reasons = set()   # envs whose reasons are non-empty (cleared lazily)
+        self._ground_gpu = None
+        self.use_gpu = True
 
     def broad_phase(self, env, margin_m):
         """Envs whose lowest collider-AABB corner (non-wheel bodies) is below margin_m above the ground."""
+        return self._corner_heights(env).min(dim=1).values < margin_m
+
+    def _corner_heights(self, env):
         d = env.scene["robot"].data
         pos, quat = d.body_pos_w[:, self.body], d.body_quat_w[:, self.body]           # (N, K, 3/4)
         z = (pos + quat_apply(quat.reshape(-1, 4), self.points.repeat(env.num_envs, 1)).reshape(pos.shape))[..., 2]
-        return (z - env.scene.env_origins[:, 2:3]).min(dim=1).values < margin_m
+        return z - env.scene.env_origins[:, 2:3]
 
     def __call__(self, env, margin_m=P.CLEARANCE_M):
+        if not self.use_gpu:
+            return self._culled_cpu(env, margin_m)
         import time
-        from ..standing_ee.geometry import transform
+        from .ground_gpu import GroundSurfaceBatch
         if self.profile:
             torch.cuda.synchronize()
             t0 = time.perf_counter()
-        flagged = self.broad_phase(env, margin_m).nonzero(as_tuple=True)[0].tolist()
+        gate = self.broad_phase(env, margin_m)
+        if self.profile:
+            torch.cuda.synchronize()
+            t1 = time.perf_counter()
+        if self._ground_gpu is None:
+            self._ground_gpu = GroundSurfaceBatch(self.model, env.scene["robot"].body_names, env.device)
+        d = env.scene["robot"].data
+        labels, near = self._ground_gpu.evaluate(d.body_pos_w, d.body_quat_w,
+                                                 env.scene.env_origins[:, 2], margin_m, gate)
+        if bool((gate & near).any()):
+            return self._culled_cpu(env, margin_m)
+        labels[~gate] = 0
+        for i in self._with_reasons:
+            self.reasons[i] = []
+        self._with_reasons.clear()
+        hits = labels.nonzero()
+        indices = hits.cpu().tolist()
+        codes = labels[hits[:, 0], hits[:, 1]].cpu().tolist()
+        names = ("", "penetration", "clearance_violation", "unresolved")
+        for (i, shape), code in zip(indices, codes):
+            self.reasons[i].append(names[code] + ":" + self._ground_gpu.names[shape])
+            self._with_reasons.add(i)
+        out = (labels != 0).any(dim=1)
+        if self.profile:
+            self._count(int(gate.sum()), t0, t1)
+        return out
+
+    def _culled_cpu(self, env, margin_m=P.CLEARANCE_M):
+        import time
+        from ..standing_ee.geometry import transform
+        from ..standing_ee.kinematics import moved_bounds
+        from ..standing_ee.clearance import moved_shape, ground_clearance, classification
+        if self.profile:
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+        heights = self._corner_heights(env)
+        flagged_tensor = (heights.min(dim=1).values < margin_m).nonzero(as_tuple=True)[0]
+        flagged = flagged_tensor.tolist()
+        # A guard only broadens the body-level candidate set. The historical environment gate,
+        # CPU collider-bound gate, surface geometry, tolerance and immediate decision stay intact.
+        candidate = heights.reshape(env.num_envs, -1, 8).amin(dim=2) < margin_m + 0.005
+        candidate = candidate[flagged_tensor].cpu().numpy()
         if self.profile:
             t1 = time.perf_counter()
         for i in self._with_reasons:
@@ -218,16 +272,31 @@ class GroundClearance(ManagerTermBase):
             return out
         d = env.scene["robot"].data
         names = env.scene["robot"].body_names
-        for i in flagged:
-            frames = {}
-            for j, name in enumerate(names):
-                if name in self.model.bounds:
-                    p = d.body_pos_w[i, j].cpu().numpy() - np.r_[0.0, 0.0, env.scene.env_origins[i, 2].item()]
-                    frames[name] = transform(p, d.body_quat_w[i, j].cpu().numpy())
-            rows = [r for r in self.model.clearance_report(frames, margin_m)
-                    if r["pair"][1] == "ground" and r["classification"] != "broad_phase_false_positive"]
-            self.reasons[i] = [r["classification"] + ":" + r["pair"][0] for r in rows]
-            if rows:
+        body_ids = self.body[::8].cpu().numpy()
+        positions = d.body_pos_w[flagged_tensor].cpu().numpy()
+        quaternions = d.body_quat_w[flagged_tensor].cpu().numpy()
+        origins_z = env.scene.env_origins[flagged_tensor, 2].cpu().numpy()
+        for row, i in enumerate(flagged):
+            eligible = {names[j] for j in body_ids[candidate[row]]}
+            reasons = []
+            # Keep model/body/collider ordering identical to clearance_report's ground loop.
+            for name in self.model.bounds:
+                if name not in eligible:
+                    continue
+                j = names.index(name)
+                frame = transform(positions[row, j] - np.r_[0.0, 0.0, origins_z[row]], quaternions[row, j])
+                for bound, shape in zip(self.model.collider_bounds[name], self.model.shapes[name]):
+                    if moved_bounds(bound, frame)[0, 2] >= margin_m:
+                        continue
+                    try:
+                        measured = ground_clearance(moved_shape(shape, frame))
+                        label = classification(measured["clearance_m"], margin_m)
+                    except ValueError:
+                        label = "unresolved"
+                    if label != "broad_phase_false_positive":
+                        reasons.append(label + ":" + name)
+            self.reasons[i] = reasons
+            if reasons:
                 self._with_reasons.add(i)
                 out[i] = True
         if self.profile:

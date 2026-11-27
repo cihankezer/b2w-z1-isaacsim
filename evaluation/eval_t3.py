@@ -57,7 +57,7 @@ def main():
     ap.add_argument("--episodes", type=int, default=64, help="per cell (first n of the 64)")
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--a18", action="store_true")
-    ap.add_argument("--eval-set", default=str(LOGS / "diag-eval-set-v5-20261124T073730Z-cf80791b/artifacts/t3_eval_set_v5.npz"))
+    ap.add_argument("--eval-set", default=str(LOGS / "diag-v12-eval-set-v6-20261126T105553Z-4b0127c0/artifacts/t3_eval_set_v6.npz"))
     ap.add_argument("--eval-pool", default="")
     ap.add_argument("--train-pool", default="")
     from isaaclab.app import AppLauncher

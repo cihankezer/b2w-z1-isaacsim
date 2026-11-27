@@ -15,19 +15,28 @@ they differ only in the standing fraction of the velocity command and the goal-m
   TrainT1EnvCfg    train-t1    standing fraction 1.0, goal modes M2 only; step from goals without an M2 successor (D43)
   TrainT1T2EnvCfg  train-t1t2  standing fraction 1.0, goal modes M1 + M2 + M3 (protocol weights)
   TrainT3EnvCfg    train-t3    full T3 distribution (protocol standing fraction and weights)
+
+T4 payload presets (TASK_T4.md v0.9.1 §7): identical to their base preset plus the payload reset event, the payload
+terms of the goal filter and the payload diagnostics recorder (no observation, reward, PPO or termination change):
+  TrainT4SEnvCfg   train-t4s   train-t1t2 + payload
+  TrainT4EnvCfg    train-t4    train-t3 (v1.2) + payload
 """
 
 import isaaclab.envs.mdp as mdp
-from isaaclab.managers import ObservationTermCfg, SceneEntityCfg, TerminationTermCfg
+from isaaclab.managers import EventTermCfg, ObservationTermCfg, SceneEntityCfg, TerminationTermCfg
 from isaaclab.utils import configclass
 
 from ..reach_height.env_cfg import ObservationsCfg as T2ObservationsCfg
 from ..reach_height.env_cfg import T2ReachEnvCfg
 from ..reach_height.env_cfg import TerminationsCfg as T2TerminationsCfg
+from ..reach_height.env_cfg import TrainingEventsCfg
 from ..standing_ee.env_cfg import EventsCfg as T1EventsCfg
 from ..standing_ee.env_cfg import SceneCfg
 from ..standing_ee.terminations import StandingDrift
 from . import protocol as P
+from .baseline_runtime import SuiteRewardsCfg
+from .payload_cfg import PayloadCfg
+from .payload_runtime import PayloadEvent, PayloadRecordersCfg
 from .runtime import VELOCITY, ClassifiedContact, WalkReachTargetCommandCfg, WalkVelocityCommandCfg
 
 
@@ -82,6 +91,7 @@ class T3WalkReachEvalEnvCfg(T3WalkReachEnvCfg):
 def _preset(cfg, standing_fraction, mode_weights):
     cfg.commands.base_velocity.rel_standing_envs = standing_fraction
     cfg.commands.tcp_target.mode_weights = tuple(mode_weights)
+    cfg.rewards = SuiteRewardsCfg()
 
 
 @configclass
@@ -104,6 +114,33 @@ class TrainT3EnvCfg(T3WalkReachEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         _preset(self, P.STANDING_FRACTION, P.MODE_WEIGHTS)
+        self.commands.tcp_target.moving_min_height_m = P.Z_MIN_MOVING_V12_M
+        self.commands.tcp_target.guaranteed_fallback = True
 
 
-PRESETS = {"train-t1": TrainT1EnvCfg, "train-t1t2": TrainT1T2EnvCfg, "train-t3": TrainT3EnvCfg}
+@configclass
+class PayloadEventsCfg(TrainingEventsCfg):
+    # After the root/joint reset events; before the command reset, so the goal filter sees this episode's m.
+    payload = EventTermCfg(func=PayloadEvent, mode="reset")
+
+
+@configclass
+class TrainT4SEnvCfg(TrainT1T2EnvCfg):
+    payload = PayloadCfg(enabled=True)
+    events = PayloadEventsCfg()
+    recorders = PayloadRecordersCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.tcp_target.guaranteed_fallback = True   # §6: exhaustion -> guaranteed-valid fallback (§6.1)
+
+
+@configclass
+class TrainT4EnvCfg(TrainT3EnvCfg):
+    payload = PayloadCfg(enabled=True)
+    events = PayloadEventsCfg()
+    recorders = PayloadRecordersCfg()
+
+
+PRESETS = {"train-t1": TrainT1EnvCfg, "train-t1t2": TrainT1T2EnvCfg, "train-t3": TrainT3EnvCfg,
+           "train-t4s": TrainT4SEnvCfg, "train-t4": TrainT4EnvCfg}

@@ -50,7 +50,378 @@
    "file_sha256": "1de666a29b32b0c0ffbc7a299074df89f64a01724345262a9ed04e27279d855b",
    "digest_sha256": "0a7dd22d8d7bf3fcee335b70e658d12b990d52399c0c8f07c0fd0bf6cd0d4151",
    "t1_targets_sha256": "908f0ad64c5a2d24ca7acfd3effceb688927014a68bd910a2fd1dd5807ba3c3d",
-   "check_vs_v04": "diag-eval-set-v5-compare-20261124T073734Z-834cd4f5: S1 max |dpos| 2.2e-16 m, max |dq| 0; all other arrays identical"
+   "check_vs_v04": "diag-eval-set-v5-compare-20261124T073734Z-834cd4f5: S1 max |dpos| 2.2e-16 m, max |dq| 0; all other arrays identical",
+   "superseded_by": "eval_set_v06"
+  },
+  "eval_set_v06": {
+   "path": "diag-v12-eval-set-v6-20261126T105553Z-4b0127c0/artifacts/t3_eval_set_v6.npz",
+   "size_bytes": 97857,
+   "file_sha256": "1c3c69c30e59552fe14c9d1f6733ac951e487e5020b9deebe2dd06aa15132962",
+   "digest_sha256": "e300fcda66717e8857c4e33476926806731703bb1bf9600817e137d99902d9fe",
+   "t1_targets_sha256": "908f0ad64c5a2d24ca7acfd3effceb688927014a68bd910a2fd1dd5807ba3c3d",
+   "status": "CPU validated: regenerated array digest; moving heights, S3 allocation and byte-identical V0 checked in diag-v12-cpu-checks-20261126T105721Z-5ee9e293",
+   "moving_min_height_m": 0.3,
+   "s3_moving_bands": [
+    "mid",
+    "high"
+   ],
+   "s3_standing_bands": [
+    "low",
+    "high"
+   ],
+   "file_identity_check": "diag-v12-file-identity-20261126T110124Z-210177b3: regenerated NPZ file bytes identical"
+  },
+  "v11_ref_t1": {
+   "path": "diag-v11-ref-t1-20261126T104822Z-bd2f0bb1/artifacts/trace.npz",
+   "size_bytes": 16372205,
+   "file_sha256": "dfafb050a60d5c1b5f675c07a400955114a912e5e82811a7f4ab90462239883c",
+   "source_runtime_commit": "f6302ae",
+   "steps": 1200,
+   "num_envs": 8,
+   "note": "Fresh-process zero-action reference captured before the Phase 1 sampler changes; trace.json records array digests."
+  },
+  "v11_ref_t2": {
+   "path": "diag-v11-ref-t2-20261126T104955Z-e953af0a/artifacts/trace.npz",
+   "size_bytes": 17202302,
+   "file_sha256": "618b67b0b1a8b7717f3b2ef57efbeb0ab646927737f661f4c293f538ff3a5be4",
+   "source_runtime_commit": "f6302ae",
+   "steps": 1200,
+   "num_envs": 8,
+   "note": "Fresh-process zero-action reference captured before the Phase 1 sampler changes; trace.json records array digests."
+  },
+  "v11_ref_train_t1": {
+   "path": "diag-v11-ref-train-t1-20261126T105023Z-5d4dcd67/artifacts/trace.npz",
+   "size_bytes": 18400409,
+   "file_sha256": "8bc73c2684f1598ec2fe984b72e37884396066fe110dfceaad35238b13bd07a4",
+   "source_runtime_commit": "f6302ae",
+   "steps": 1200,
+   "num_envs": 8,
+   "note": "Fresh-process zero-action reference captured before the Phase 1 sampler changes; trace.json records array digests."
+  },
+  "v11_ref_train_t1t2": {
+   "path": "diag-v11-ref-train-t1t2-20261126T105053Z-c7ee6e7e/artifacts/trace.npz",
+   "size_bytes": 18395998,
+   "file_sha256": "727e64231defd51535503f15a210c82b85cb819d2a9b62bc96b41feeaecb0824",
+   "source_runtime_commit": "f6302ae",
+   "steps": 1200,
+   "num_envs": 8,
+   "note": "Fresh-process zero-action reference captured before the Phase 1 sampler changes; trace.json records array digests."
+  },
+  "v11_ref_train_t3": {
+   "path": "diag-v11-ref-train-t3-20261126T105123Z-2079bd20/artifacts/trace.npz",
+   "size_bytes": 18399244,
+   "file_sha256": "89291e80a03e8e5966e30392400d03cb27cb60e0227b366c5e70fa1e7a761d0f",
+   "source_runtime_commit": "f6302ae",
+   "steps": 1200,
+   "num_envs": 8,
+   "note": "Fresh-process zero-action reference captured before the Phase 1 sampler changes; trace.json records array digests."
+  },
+  "train_t3_v12_regression_reference": {
+   "path": "diag-v12-train-t3-reference-20261126T105809Z-c3a61120/artifacts/trace.npz",
+   "size_bytes": 18400687,
+   "file_sha256": "56df4789bf6a50b8a190b3a8fa1af010d1052e14e14f740f666f550a516bb35a",
+   "steps": 1200,
+   "num_envs": 8,
+   "status": "validated: fresh-process repeat byte-identical; 4096-env counters completed",
+   "source_manifest": "diag-v12-train-t3-reference-20261126T105809Z-c3a61120/manifest.json"
+  },
+  "t3_v12_counters": {
+   "path": "diag-v12-in-env-counters-20261126T110209Z-a046430b/artifacts/speed_train-t3.json",
+   "size_bytes": 2870,
+   "file_sha256": "f50eea21c262369bc92c385c0f071970dad1481e1e688da5dc28b47369bbbb59"
+  },
+  "baseline_b2_b3_train_t1": {
+   "path": "diag-baseline-b2-b3-train-t1-20261126T111630Z-1b265de7/artifacts/trace.npz",
+   "size_bytes": 18429342,
+   "file_sha256": "fded9dd49c17c7c118dc8d556b67a2bfdba80d2f8b1d87c80135fad3b59394ce",
+   "reward_array_sha256": "6e618502471bd2d9824d73714935f0740df57814a611e69cf510400a10f299ed",
+   "status": "B-3 passed; reward reference frozen after B-1 passed",
+   "steps": 1200,
+   "num_envs": 8
+  },
+  "baseline_b3_train_t1t2": {
+   "path": "diag-baseline-b3-train-t1t2-20261126T111720Z-2c779677/artifacts/trace.npz",
+   "size_bytes": 18424946,
+   "file_sha256": "6622be18dd8e7180d4b89de1a76f37fd36fdf6941b37bccc5129459a5c2cb9d5",
+   "reward_array_sha256": "eebe9a405721f72accb734f0c5443caeeda1415d676438af9419cf0f6bf82dd8",
+   "status": "B-3 passed; reward reference frozen after B-1 passed",
+   "steps": 1200,
+   "num_envs": 8
+  },
+  "baseline_b3_train_t3": {
+   "path": "diag-baseline-b3-train-t3-20261126T111758Z-a52ee07c/artifacts/trace.npz",
+   "size_bytes": 18430921,
+   "file_sha256": "313898dff66eb52310142dc23c03e5605e122d2e6eaf3c4b0388d43d9657ccab",
+   "reward_array_sha256": "4685b4a762241c90fea31a35604a3578d88dff681181f39b3f708d1c44db4e1e",
+   "status": "B-3 passed; reward reference frozen after B-1 passed",
+   "steps": 1200,
+   "num_envs": 8
+  }
+ },
+ "clearance_investigation_20261126": {
+  "status": "Stopped at throughput gate; B-5 not run",
+  "root": "repos/robot_lab/logs/t3",
+  "artifacts": {
+   "diag-clearance-profile-1024-random-20261126T122816Z-d609c88f/artifacts/profile.json": {
+    "file_sha256": "1c7ef471f9f561b79bedeab018d8d4db14cfc7f8af2285803feb53c4bb886071",
+    "size_bytes": 2272
+   },
+   "diag-clearance-profile-1024-zero-20261126T122802Z-ab1b4529/artifacts/profile.json": {
+    "file_sha256": "8283d57dbf3a4d709ec96178a2be9feed78cb2597c882418f33a78fc41c004fb",
+    "size_bytes": 2265
+   },
+   "diag-clearance-profile-4096-random-20261126T123008Z-6d07f403/artifacts/profile.json": {
+    "file_sha256": "40ee4a4cdf384166ed0cf0892fc004ec7e4cc72b4b9261858690578a0f2fe216",
+    "size_bytes": 2274
+   },
+   "diag-clearance-profile-4096-zero-20261126T122944Z-4c9a37a5/artifacts/profile.json": {
+    "file_sha256": "91d387052e51821adb7b0799d8d8cb5c52f9465d8eb2955c211605e1ee406965",
+    "size_bytes": 2264
+   },
+   "diag-clearance-profile-512-random-20261126T122714Z-2432ee08/artifacts/profile.json": {
+    "file_sha256": "159fb8c3b636a1d3f9109735166a254661c469ea3ca0b443a8a9e35828762870",
+    "size_bytes": 2270
+   },
+   "diag-clearance-profile-512-zero-20261126T122700Z-2d181e7d/artifacts/profile.json": {
+    "file_sha256": "118c71b14edeeed8a5cb364344223d7ab41ffba44c871fb5fe65f84d4d2822dc",
+    "size_bytes": 2260
+   },
+   "diag-clearance-profile-64-fallen-20261126T124536Z-806a1f3d/artifacts/profile.json": {
+    "file_sha256": "6422007f817ebbe35a50bf390efec7c4ac2901c8a68c7dc09e433cd1ffb987e4",
+    "size_bytes": 2583
+   },
+   "diag-clearance-profile-64-random-20261126T122642Z-ba61e330/artifacts/profile.json": {
+    "file_sha256": "85c1da1bd093a85ebab1f11f5d542159e8c97c3430ab649f4e82bb70956bae7c",
+    "size_bytes": 2268
+   },
+   "diag-clearance-profile-64-zero-20261126T122553Z-52b9aee1/artifacts/profile.json": {
+    "file_sha256": "865f5b77da5746dac506bd44d3af90b9d511027657864a91c82041b54ac01b79",
+    "size_bytes": 2266
+   },
+   "diag-clearance-culled-cpu-equivalence-20261126T124144Z-505d2848/artifacts/equivalence.json": {
+    "file_sha256": "5dd70e03dbcd959e75ad27c6e100196e483db74b4d28b816edd0cc909b9f1924",
+    "size_bytes": 3141
+   },
+   "diag-clearance-gpu-fallen-equivalence-20261126T124548Z-99730d26/artifacts/equivalence.json": {
+    "file_sha256": "8e632209f287a56b4f22bbc4ad007b74aebd3c023637424a4901631686a30316",
+    "size_bytes": 3519
+   },
+   "diag-clearance-random-gpu-train-t1-20261126T124625Z-93f636d9/artifacts/profile.json": {
+    "file_sha256": "cb625069a17ca1da1d37b96413602760c46ca3a2f1a9d85502ed0d51e7855bdd",
+    "size_bytes": 2639
+   },
+   "diag-clearance-random-gpu-train-t1t2-20261126T124850Z-f72baad9/artifacts/profile.json": {
+    "file_sha256": "cfa6e2d2b3a3b2061da7d1ef9165eb7d352ed7c41c7d741147f0e64de41aa864",
+    "size_bytes": 2637
+   },
+   "diag-clearance-random-gpu-train-t3-20261126T125114Z-88c68319/artifacts/profile.json": {
+    "file_sha256": "7f51743a89425bde2e491afe64e35d731e59fa83b18044d70fb3780b14e7911e",
+    "size_bytes": 2635
+   },
+   "diag-clearance-disabled-crash-diagnostic-20261126T125338Z-8787e82f/artifacts/profile.json": {
+    "file_sha256": "eba5879f71a5cf1a340ba702f168f247d7b9f1b9d4a7132d0dd7bc48c5af5f90",
+    "size_bytes": 2642
+   }
+  }
+ },
+ "full_step_investigation_20261126": {
+  "status": "Profile completed; performance gate lifted for B-5; immutable sensor-name cache trace-equivalent",
+  "root": "repos/robot_lab/logs/t3",
+  "artifacts": {
+   "diag-zero-regression-current-7000-20261126T131607Z-58fa47df/artifacts/speed_train-t1.json": {
+    "file_sha256": "53fa19fa3d303d71a21348a49ceee24cb6fd8817cdd206c5f773bbe11e1612e0",
+    "size_bytes": 2646
+   },
+   "diag-full-step-probe-20261126T132542Z-f5ba6ae9/artifacts/profile.json": {
+    "file_sha256": "bd8ccca9eff0e14e7727834d92cc6bbbfa18e361237610c95e18ad797070a502",
+    "size_bytes": 17113
+   },
+   "diag-full-step-random-baseline-20261126T132807Z-0aaa2470/artifacts/profile.json": {
+    "file_sha256": "3d208b89bafa0172a1b3bd421aecf6914e9f06192da60fc6f293096294ca2a43",
+    "size_bytes": 17053
+   },
+   "diag-full-step-zero-baseline-20261126T132705Z-c3274dd4/artifacts/profile.json": {
+    "file_sha256": "6e2135a06b8eacf945ae60e1ea1ec8e41fa14b7b32bc7511f5f8084c113a513a",
+    "size_bytes": 10512
+   },
+   "diag-full-step-zero-no-rewards-20261126T132737Z-9c74d957/artifacts/profile.json": {
+    "file_sha256": "a22811f39c4acf656116bb44bb36f7eb9356b3dcb4df5b9153ad386ae42f904b",
+    "size_bytes": 8431
+   },
+   "diag-full-step-probe-20261126T132542Z-f5ba6ae9/artifacts/sync_inventory.json": {
+    "file_sha256": "69a0e5acd70eb51c61a17f31776a793b5547fb38b00a44879cc1427074e4eb9e",
+    "size_bytes": 108722
+   },
+   "diag-full-step-random-baseline-20261126T132807Z-0aaa2470/artifacts/sync_inventory.json": {
+    "file_sha256": "69a0e5acd70eb51c61a17f31776a793b5547fb38b00a44879cc1427074e4eb9e",
+    "size_bytes": 108722
+   },
+   "diag-full-step-zero-baseline-20261126T132705Z-c3274dd4/artifacts/sync_inventory.json": {
+    "file_sha256": "69a0e5acd70eb51c61a17f31776a793b5547fb38b00a44879cc1427074e4eb9e",
+    "size_bytes": 108722
+   },
+   "diag-full-step-zero-no-rewards-20261126T132737Z-9c74d957/artifacts/sync_inventory.json": {
+    "file_sha256": "69a0e5acd70eb51c61a17f31776a793b5547fb38b00a44879cc1427074e4eb9e",
+    "size_bytes": 108722
+   },
+   "diag-full-step-probe-20261126T132542Z-f5ba6ae9/artifacts/cpu.prof": {
+    "file_sha256": "67d15d286529a0ab6ca62d5ca95aec24d820c5f3a5717114f3f6b693cd429a3d",
+    "size_bytes": 64885
+   },
+   "diag-full-step-random-baseline-20261126T132807Z-0aaa2470/artifacts/cpu.prof": {
+    "file_sha256": "6e28535d2b07f24d6140b02de0d402fdf60f5cd22c65c0c49f27db5a8c3c0a9c",
+    "size_bytes": 65907
+   },
+   "diag-full-step-zero-baseline-20261126T132705Z-c3274dd4/artifacts/cpu.prof": {
+    "file_sha256": "2f53d22b16748bd3efcb98a5f6f7b506aa357336971e9859eb5d3ab3304ff6e7",
+    "size_bytes": 49551
+   },
+   "diag-full-step-zero-no-rewards-20261126T132737Z-9c74d957/artifacts/cpu.prof": {
+    "file_sha256": "7655072cd9323e872fbdeeb81ac00a719cda2933ef85363a09676620e64d1695",
+    "size_bytes": 46020
+   },
+   "diag-contact-cache-reference-20261126T134534Z-def4a2b4/artifacts/trace.npz": {
+    "file_sha256": "e69ffcbd2f25de919e841a9cb2c86c1d3690de46af0a46248d2d3289261a439d",
+    "size_bytes": 219886507
+   },
+   "diag-contact-cache-equivalence-20261126T134706Z-f5ca6235/artifacts/trace.npz": {
+    "file_sha256": "e69ffcbd2f25de919e841a9cb2c86c1d3690de46af0a46248d2d3289261a439d",
+    "size_bytes": 219886507
+   },
+   "diag-contact-cache-equivalence-20261126T134706Z-f5ca6235/artifacts/trace.json": {
+    "file_sha256": "8c043bc9343aed3977a42ba07e0d6b2d80d264de61d428f5b6674593e8ae893d",
+    "size_bytes": 5010
+   }
+  }
+ },
+ "baseline_b5_20261126": {
+  "status": "Failed all three episode-length criteria; stopped without tuning or payload work",
+  "root": "repos/robot_lab/logs/t3",
+  "artifacts": {
+   "diag-b5-report-train-t1-20261126T135559Z-8dc75bda/artifacts/smoke_curves.png": {
+    "file_sha256": "3a74fa0c3594d8e07aa179f7cec993911b7b4c6b9acc5468ef1481ce7c712af9",
+    "size_bytes": 179832
+   },
+   "diag-b5-report-train-t1-20261126T135559Z-8dc75bda/artifacts/smoke_check.json": {
+    "file_sha256": "0695e62a38c501b95a3f42eaeb181cd4cfb9254ac204915df8190cc7fdf751f5",
+    "size_bytes": 1828
+   },
+   "diag-b5-report-train-t1-20261126T135559Z-8dc75bda/artifacts/smoke_curves.csv": {
+    "file_sha256": "37a0e6fa11c8d8c2ba35c03a76cc01cfff7fe0cb977bc3240df28a9fc850278e",
+    "size_bytes": 25359
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/host_result.json": {
+    "file_sha256": "3d4a119ceb2d0ef51b1798397088f07fc2f22ef75235b1841b1fb61725d90358",
+    "size_bytes": 253
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/model_0.pt": {
+    "file_sha256": "0deea618d8a2036f7e2a64f9068f33bd1c069194e070898b4b6c97fb81c152fc",
+    "size_bytes": 5181631
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/model_199.pt": {
+    "file_sha256": "12d33d2dee4da329a4ad2f74bdb117ce719085abdfed581b2cb209d97e4843d8",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/model_100.pt": {
+    "file_sha256": "d5c97442df8efd7cd0d28d3bda66d9eaca5fe7b93d90fc2781d1a97a708a1f0f",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/events.out.tfevents.1795700933.39090a65b346.11.0": {
+    "file_sha256": "70d67f2cab121c698ff33d4f98d8ffd092665af5b89e96658a0b416feb4f86d8",
+    "size_bytes": 563442
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/params/env.yaml": {
+    "file_sha256": "736add9812164c7625b3c7910cd3513ee4079c9daed3dac7448d3d9e3c3f7945",
+    "size_bytes": 28226
+   },
+   "diag-b5-train-t1-20261126T134833Z-4ccdbf7d/logs/rsl_rl/train-t1/2026-11-26_13-48-39/params/agent.yaml": {
+    "file_sha256": "f1cca069f10ffa6439eb90e449d51605f5ffa4df9d500b0182bec778f7729306",
+    "size_bytes": 1024
+   },
+   "diag-b5-report-train-t1t2-20261126T140239Z-f1c4c66e/artifacts/smoke_curves.png": {
+    "file_sha256": "aca90a36f7a09dd51f13e0e6882b07c287b0a9d8f6b68934559fc4b769a4304a",
+    "size_bytes": 182918
+   },
+   "diag-b5-report-train-t1t2-20261126T140239Z-f1c4c66e/artifacts/smoke_check.json": {
+    "file_sha256": "8f304be607557de002cfb6ae2b5e2f4390fbc3ce249acad7f9191956534bde12",
+    "size_bytes": 1845
+   },
+   "diag-b5-report-train-t1t2-20261126T140239Z-f1c4c66e/artifacts/smoke_curves.csv": {
+    "file_sha256": "1e099ea286348f97949e7262ca05aff7c8453a98ae0965ff785b0a5fea87861c",
+    "size_bytes": 25337
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/host_result.json": {
+    "file_sha256": "bc1b553fd073a4b5b970a6a4b89c21be1c2783e74a78e88b420cc1f05bc4500c",
+    "size_bytes": 255
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/model_0.pt": {
+    "file_sha256": "87cdb0831091b263bd04b15b29becb9a66f32709f603480ba8c341b8c1d5224a",
+    "size_bytes": 5181631
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/model_199.pt": {
+    "file_sha256": "5d23fdec92e8fd7f4cf52d109f0bc49619320a6f7ef649e7adbcc79f6c36d840",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/model_100.pt": {
+    "file_sha256": "4b13e8113df8b6a17c53211a2ccc9092871c321b8521124dcb12684eb5b32907",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/events.out.tfevents.1795701382.ff46fcf23393.11.0": {
+    "file_sha256": "b13dca561ebe448ec8bda751ff5d127b98e3fd6d2e6fdc171a8408cd0124f58c",
+    "size_bytes": 563426
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/params/env.yaml": {
+    "file_sha256": "c325951407e09304096efaa93def91271be9778ab0bd87a51b605ebb04b74502",
+    "size_bytes": 28231
+   },
+   "diag-b5-train-t1t2-20261126T135602Z-b0be1c21/logs/rsl_rl/train-t1t2/2026-11-26_13-56-08/params/agent.yaml": {
+    "file_sha256": "4b03d42e2029a73608e3bcf463ced6d7533f92699bb88e5fce5b0de5a5d1081a",
+    "size_bytes": 1026
+   },
+   "diag-b5-report-train-t3-20261126T140955Z-c5b69663/artifacts/smoke_curves.png": {
+    "file_sha256": "50d5d09428cedc6bd8b183dc57d81f887eb9b9ad7f24e7eff4c7890be4369143",
+    "size_bytes": 177062
+   },
+   "diag-b5-report-train-t3-20261126T140955Z-c5b69663/artifacts/smoke_check.json": {
+    "file_sha256": "9c39b325a36634e4c56a638c665e824a20272499443c2ae191a9a3a1f33d5d04",
+    "size_bytes": 1819
+   },
+   "diag-b5-report-train-t3-20261126T140955Z-c5b69663/artifacts/smoke_curves.csv": {
+    "file_sha256": "b86f02ce8163979597c3c6c6e9a7a0abd999e98f3a68f4fb68010baa771ec43b",
+    "size_bytes": 25393
+   },
+   "diag-b5-report-train-t3-20261126T140955Z-c5b69663/artifacts/b5_sequence.json": {
+    "file_sha256": "13baae1cf0af370b6b71e403270417a735c517b5a1212f6227cac0c9ef9430f3",
+    "size_bytes": 8823
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/host_result.json": {
+    "file_sha256": "85f62de8b548568f9e6b95086c3c42fcc498716cce2abc9b9f9a937cdeb9808c",
+    "size_bytes": 253
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/model_0.pt": {
+    "file_sha256": "1d7bdb6d58cc0a51bd726dce4422ce16f2dc0c0e5573b426cbb1499522eef352",
+    "size_bytes": 5181631
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/model_199.pt": {
+    "file_sha256": "534fec5bb9d1cb7713bb8e90af8bcbad8cd9b7539e5d72dcedb183279a4d7a2b",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/model_100.pt": {
+    "file_sha256": "ad2098027182e787be0918c3b8e1a491db9d6722a99b7afdceb0e6762a9a88a2",
+    "size_bytes": 5182243
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/events.out.tfevents.1795701782.3130708cf9c2.11.0": {
+    "file_sha256": "47bf0004ea907699e18839946894033419556752128924e327a831715a3b06a6",
+    "size_bytes": 563440
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/params/env.yaml": {
+    "file_sha256": "2a9c8c0145ca33dc16ea4e76178ac02bfd568d249e1a823cfbdf65bab67793a8",
+    "size_bytes": 28228
+   },
+   "diag-b5-train-t3-20261126T140242Z-0b917691/logs/rsl_rl/train-t3/2026-11-26_14-02-48/params/agent.yaml": {
+    "file_sha256": "727b42a525403cb3565493fc9e1b98cd0b29a16c7325bfde152eb88695ac8d84",
+    "size_bytes": 1024
+   }
   }
  }
 }

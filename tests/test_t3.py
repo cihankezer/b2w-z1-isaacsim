@@ -7,6 +7,7 @@ need the frozen inputs (T2 map, T1 targets, T3 pools, T3 eval set; paths via env
 
 import hashlib
 import importlib
+import io
 import json
 import math
 import os
@@ -400,8 +401,11 @@ def test_pool_segments_recheck(train_pool, checker):
 def test_A13_eval_set_regenerates():
     sys.path.insert(0, str(ROOT / "evaluation"))
     build = importlib.import_module("build_t3_eval_set")
-    arrays, meta = EVS.build(*build.inputs(T1_TARGETS, T2_MAP, POOL_EVAL))
+    arrays, meta = EVS.build(*build.inputs(T1_TARGETS, T2_MAP, POOL_EVAL), clearance=build.clearance_check())
     assert meta["eval_set_sha256"] == P.EVAL_SET_SHA256
+    encoded = io.BytesIO()
+    np.savez_compressed(encoded, metadata=json.dumps(meta), **arrays)
+    assert encoded.getvalue() == EVAL_SET.read_bytes()  # deterministic file, not only deterministic arrays
     stored = np.load(EVAL_SET)
     assert POOL.digest({k: stored[k] for k in stored.files if k != "metadata"}) == P.EVAL_SET_SHA256
     n_cells = (len(P.PROFILES) + len(P.STRESS_PROFILES)) * len(P.SCENARIOS)

@@ -3,7 +3,8 @@
 Per env: the active segment g_start -> g_goal (joint space, goal = pool node), its duration T_traj (0 = step)
 and hold time. Each new goal: mode ~ MODE_WEIGHTS, a random stored successor of the current node with that
 mode (offline-checked segment), then the online velocity-dependent check 3 of §6.3 if the base command is
-non-zero. Up to MAX_TRIES draws; if none passes, the previous goal is kept and the draw is repeated next step.
+non-zero. D47-enabled presets use a certified eligible fallback after MAX_TRIES draws; legacy presets keep
+their original keep-and-retry path, preserving their random stream and regression traces.
 
 Rules added in v0.3 (§6.3):
   * a step transition (T_traj = 0) sends only its goal, so check 3 applies to the goal only;
@@ -51,30 +52,32 @@ class GoalPool:
         self.device = device
 
 
-def moving_ok_positions(p_T, wheels_xy, h_knee=P.H_KNEE_M, parts=False):
+def moving_ok_positions(p_T, wheels_xy, h_knee=P.H_KNEE_M, parts=False, min_height_m=P.Z_MIN_MOVING_M):
     """§6.3 check 3 for TCP positions in F_T (N, 3) on flat terrain: True where valid while moving.
     parts=True also returns (height_ok, wheel_ok)."""
     z_world = p_T[:, 2] + P.H_T_M
     near = (p_T[:, None, :2] - wheels_xy[None]).norm(dim=-1).min(dim=1).values < P.WHEEL_EXCLUSION_M
-    z_ok, wheel_ok = z_world >= P.Z_MIN_MOVING_M, ~((z_world < h_knee) & near)
+    z_ok, wheel_ok = z_world >= min_height_m, ~((z_world < h_knee) & near)
     return (z_ok & wheel_ok, z_ok, wheel_ok) if parts else z_ok & wheel_ok
 
 
-def moving_reason(fk, g, wheels_xy, h_knee=P.H_KNEE_M, parts=False):
+def moving_reason(fk, g, wheels_xy, h_knee=P.H_KNEE_M, parts=False, min_height_m=P.Z_MIN_MOVING_M):
     """§6.3 check 3 for goal points g (..., 9): True where valid while the base command is non-zero."""
     p, _ = fk.tcp_pose(g.reshape(-1, 9)[:, :6], g.reshape(-1, 9)[:, 6:])
-    out = moving_ok_positions(p, wheels_xy, h_knee, parts)
+    out = moving_ok_positions(p, wheels_xy, h_knee, parts, min_height_m)
     return tuple(o.reshape(g.shape[:-1]) for o in out) if parts else out.reshape(g.shape[:-1])
 
 
 COUNTERS = ("transitions", "steps", "rule_step_goal_only", "rule_forced_step_current_bad", "rule_recheck_forced_step",
             "kept_goal", "m1_candidates_moving", "m1_rejected_min_height_moving", "m1_rejected_wheel_moving",
-            "mode_M1", "mode_M2", "mode_M3", "fallback_step")
+            "mode_M1", "mode_M2", "mode_M3", "fallback_step", "draw_exhausted", "fallback_exhaustion",
+            "fallback_home", "fallback_transitions")
 
 
 class GoalSampler:
     def __init__(self, pool, num_envs, device="cpu", generator=None, fk=None, mode_weights=P.MODE_WEIGHTS,
-                 fallback_step=False):
+                 fallback_step=False, moving_min_height_m=P.Z_MIN_MOVING_M, guaranteed_fallback=False,
+                 fallback_clearance=None, payload_filter=None):
         self.pool, self.n, self.device, self.gen = pool, num_envs, device, generator
         self.fk = fk or ArmFK(device)
         self.wheels_xy = torch.tensor(P.WHEEL_CONTACT_T_XY, dtype=torch.float32, device=device)
@@ -83,6 +86,15 @@ class GoalSampler:
         # random goal of that mode instead (a step needs no stored segment). Off for the other presets.
         self.fallback = fallback_step
         self.mode_goals = {m: ((pool.mode == m) & ~pool.dead_end).nonzero(as_tuple=True)[0] for m in (1, 2, 3)}
+        self.moving_min_height_m = moving_min_height_m
+        self.exhaustion_fallback = None
+        self.fallback_routes = {}
+        # T4 (TASK_T4.md §6): payload goal/segment filter; None keeps every existing preset's path and RNG stream.
+        self.payload_filter = payload_filter
+        if guaranteed_fallback:
+            from .fallback import EligibleFallback
+            self.exhaustion_fallback = EligibleFallback(pool, self.fk, self.gen, mode_weights,
+                                                       moving_min_height_m, fallback_clearance, payload_filter)
         z = lambda dt=torch.float32: torch.zeros(num_envs, dtype=dt, device=device)  # noqa: E731
         self.start_node, self.goal_node = z(torch.long), z(torch.long)
         self.g_start = pool.g[self.goal_node].clone()
@@ -94,6 +106,8 @@ class GoalSampler:
         self.draw_step = z(torch.bool)        # next transition is a forced step
         self.n_failed_draws = 0
         self.counts = dict.fromkeys(COUNTERS, 0)   # stranding-rule logging (v0.4): see rates()
+        if payload_filter is not None:
+            self.counts.update(payload_checked=0, payload_rejected=0)
         s = torch.linspace(0.0, 1.0, P.SEGMENT_SAMPLES, device=device)
         self.s_samples = s
 
@@ -112,6 +126,9 @@ class GoalSampler:
         self.pending[env_ids] = True
         self.draw_from[env_ids] = self.pool.home
         self.draw_step[env_ids] = False
+        if self.fallback_routes:
+            for i in env_ids.tolist():
+                self.fallback_routes.pop(i, None)
 
     def s(self):
         return torch.where(self.T_traj > 0, self.t / self.T_traj.clamp(min=1e-9), torch.ones_like(self.t)).clamp(0, 1)
@@ -139,7 +156,8 @@ class GoalSampler:
         pts = interpolate(g_from[:, None, :].expand(-1, P.SEGMENT_SAMPLES, -1),
                           g_to[:, None, :].expand(-1, P.SEGMENT_SAMPLES, -1),
                           self.s_samples[None].expand(len(ids), -1))
-        valid, z_ok, wheel_ok = moving_reason(self.fk, pts, self.wheels_xy, parts=True)   # (n, S)
+        valid, z_ok, wheel_ok = moving_reason(self.fk, pts, self.wheels_xy, parts=True,
+                                              min_height_m=self.moving_min_height_m)   # (n, S)
         sent = torch.ones_like(valid)
         sent[step, :-1] = False
         seg_ok = (valid | ~sent).all(dim=1)
@@ -152,22 +170,36 @@ class GoalSampler:
 
     def draw(self, env_ids):
         """New goals for env_ids (long): successors of draw_from, segment start = current target.
-        Envs without a valid draw keep their goal and stay pending (draw_from/draw_step retained)."""
+        D47-enabled presets fall back on exhaustion; legacy presets keep the goal and remain pending."""
         if len(env_ids) == 0:
             return
+        if self.fallback_routes:
+            remaining = []
+            for i in env_ids.tolist():
+                queued = self.fallback_routes.pop(i, None)
+                if queued is not None and queued[2] == bool(self.moving[i]) and not bool(self.pending[i]):
+                    self._accept_fallback(i, queued[0], queued[1])
+                else:
+                    remaining.append(i)
+            env_ids = torch.tensor(remaining, dtype=torch.long, device=self.device)
+            if not len(env_ids):
+                return
         node = self.draw_from[env_ids]
         g_from = self.current_g()[env_ids]
         moving = self.moving[env_ids]
         force_step = self.draw_step[env_ids]
         # If the current target fails check 3 while moving, only a step can leave it.
-        cur_bad = moving & ~moving_reason(self.fk, g_from, self.wheels_xy)
+        cur_bad = moving & ~moving_reason(self.fk, g_from, self.wheels_xy,
+                                          min_height_m=self.moving_min_height_m)
         force_step = force_step | cur_bad
         todo = torch.ones(len(env_ids), dtype=torch.bool, device=self.device)
+        last_mode = torch.zeros(len(env_ids), dtype=torch.long, device=self.device)
         for _ in range(P.MAX_TRIES):
             idx = todo.nonzero(as_tuple=True)[0]
             if not len(idx):
                 break
             mode = 1 + torch.multinomial(self.weights, len(idx), replacement=True, generator=self.gen)
+            last_mode[idx] = mode
             succ = self.pool.successors[node[idx]]                       # (n, K)
             match = (self.pool.succ_mode[node[idx]] == mode[:, None]) & (succ >= 0)
             has = match.any(dim=1)
@@ -188,6 +220,11 @@ class GoalSampler:
             seg_ok, full_ok = self._segment_ok(idx, g_from[idx], self.pool.g[cand.clamp(min=0)], step, moving[idx],
                                                torch.where(has, self.pool.mode[cand.clamp(min=0)], -1))
             ok = has & seg_ok
+            if self.payload_filter is not None:
+                pay = self.payload_filter.ok(env_ids[idx], cand.clamp(min=0), g_from[idx], self.pool.g[cand.clamp(min=0)])
+                self.counts["payload_checked"] += int(ok.sum())
+                self.counts["payload_rejected"] += int((ok & ~pay).sum())
+                ok = ok & pay
             acc = idx[ok]
             c = self.counts
             c["transitions"] += int(ok.sum())
@@ -212,12 +249,47 @@ class GoalSampler:
             todo[acc] = False
         failed = env_ids[todo]
         self.n_failed_draws += int(len(failed))
+        self.counts["draw_exhausted"] += int(len(failed))
+        if len(failed) and self.exhaustion_fallback is not None:
+            for row in todo.nonzero(as_tuple=True)[0].tolist():
+                i = int(env_ids[row])
+                mode = int(last_mode[row])
+                if mode == 0:  # permits an explicit zero-draw test of the exhaustion path
+                    mode = 1 + int(torch.multinomial(self.weights, 1, generator=self.gen))
+                mass = None if self.payload_filter is None else self.payload_filter.mass[i:i + 1]
+                route = self.exhaustion_fallback.route(g_from[row], mode, bool(moving[row]),
+                                                       bool(force_step[row]), int(self.pool.mode[node[row]]), mass)
+                self.counts["fallback_exhaustion"] += 1
+                self.counts["rule_forced_step_current_bad"] += int(cur_bad[row])
+                self._accept_fallback(i, *route[0])
+                if len(route) == 2:
+                    self.counts["fallback_home"] += 1
+                    self.fallback_routes[i] = (*route[1], bool(moving[row]))
+            return
         self.counts["kept_goal"] += int(len(failed))
         if len(failed):   # keep the previous goal: hold the current target, retry next step
             g = self.current_g()[failed]
             self.g_start[failed], self.g_goal[failed] = g, g
             self.T_traj[failed] = 0.0
             self.pending[failed] = True
+
+    def _accept_fallback(self, i, node, step):
+        """Assign one certified fallback leg. Kept separate so disabled presets retain their RNG sequence."""
+        start = self.current_g()[i].clone()
+        self.start_node[i] = self.draw_from[i]
+        self.goal_node[i] = node
+        self.g_start[i], self.g_goal[i] = start, self.pool.g[node]
+        lo, hi = P.T_TRAJ_S
+        self.T_traj[i] = 0.0 if step else lo + (hi - lo) * self._rand(1)[0]
+        lo, hi = P.HOLD_S
+        self.hold[i] = lo + (hi - lo) * self._rand(1)[0]
+        self.t[i], self.pending[i] = 0.0, False
+        self.counts["transitions"] += 1
+        self.counts["steps"] += int(step)
+        self.counts["fallback_transitions"] += 1
+        mode = int(self.pool.mode[node])
+        if mode:
+            self.counts[f"mode_M{mode}"] += 1
 
     def update(self, dt, moving):
         """Advance one control step. moving (N,) bool: base velocity command non-zero."""
@@ -232,7 +304,8 @@ class GoalSampler:
             ss = s0[:, None] + (1 - s0[:, None]) * rest[None]
             pts = interpolate(self.g_start[ids, None].expand(-1, P.SEGMENT_SAMPLES, -1),
                               self.g_goal[ids, None].expand(-1, P.SEGMENT_SAMPLES, -1), ss)
-            bad = ids[~moving_reason(self.fk, pts, self.wheels_xy).all(dim=1)]
+            bad = ids[~moving_reason(self.fk, pts, self.wheels_xy,
+                                     min_height_m=self.moving_min_height_m).all(dim=1)]
             self.counts["rule_recheck_forced_step"] += int(len(bad))
             self.draw_from[bad] = self.start_node[bad]
             self.draw_step[bad] = True

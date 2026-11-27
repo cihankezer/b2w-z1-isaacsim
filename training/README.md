@@ -5,6 +5,13 @@ files at the paths they have inside robot_lab. `setup.sh` links them into `repos
 edit made "in robot_lab" lands here and is tracked by git), or copies them if `paths.robot_lab` is outside the
 repository.
 
+To install newly added task files without rerunning setup, use
+`python3 training/install_overlay.py` and then `python3 training/install_overlay.py --check`.
+Pass `--robot-lab <checkout>` if `config.yaml` uses a different checkout. The installer creates
+relative symlinks, refuses conflicting existing files, and does not build images or change permissions.
+Suite tasks must be discovered by the ordinary installed `robot_lab.tasks` import; diagnostic
+path insertion is not a substitute for installation.
+
 ```
 robot_lab_overlay/source/robot_lab/robot_lab/tasks/manager_based/
   locomotion/velocity/config/wheeled/unitree_b2w/

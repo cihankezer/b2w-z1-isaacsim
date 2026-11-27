@@ -6,7 +6,9 @@ trial summaries and aggregates, plus mean ± std over seeds. The initial state i
 the seed governs target sampling only.
 
 Execute with Isaac Lab's Python, after approval for the simulator/GPU workload.
-No setup, Docker lifecycle, checkpoint loading or policy training occurs here.
+No setup, Docker lifecycle or policy training occurs here. --controller policy loads an RSL-RL checkpoint of the
+suite PPO configuration (SuiteBaselinePPORunnerCfg) and runs its deterministic actor on all 22 channels from the
+first step (including the settle phase), on the shared 95-dim observation (T3 D44).
 """
 
 import argparse
@@ -150,8 +152,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("smoke", "evaluate"), required=True)
     parser.add_argument("--out", type=Path, required=True, help="New persistent run directory; never overwritten")
-    parser.add_argument("--controller", choices=("oracle", "ik", "hold"), default="oracle",
-                        help="evaluate: oracle (validation/demo default), ik (scripted DLS-IK) or hold; smoke always holds")
+    parser.add_argument("--controller", choices=("oracle", "ik", "hold", "policy"), default="oracle",
+                        help="evaluate: oracle (validation/demo default), ik (scripted DLS-IK), hold or policy "
+                             "(learned checkpoint, --checkpoint); smoke always holds")
+    parser.add_argument("--checkpoint", type=Path, default=None, help="policy controller: RSL-RL model_*.pt")
     parser.add_argument("--seeds", type=str, default="1101", help="evaluate: comma-separated target-sampling seeds")
     parser.add_argument("--num-envs", type=int, default=4, help="evaluate: parallel environments per batch")
     parser.add_argument("--fixed-count", type=int, default=None, help="evaluate: override the protocol count (flagged)")
@@ -165,6 +169,8 @@ def main():
         parser.error("--hold-seconds must be finite and positive")
     if args.mode != "smoke" and args.hold_seconds != 6.0:
         parser.error("--hold-seconds applies only to smoke mode")
+    if (args.controller == "policy") != (args.checkpoint is not None):
+        parser.error("--checkpoint is required by, and only valid with, --controller policy")
     seeds = [int(x) for x in args.seeds.split(",")]
     if len(set(seeds)) != len(seeds) or args.num_envs < 1:
         parser.error("--seeds must be distinct; --num-envs >= 1")
@@ -220,6 +226,23 @@ def main():
         command = env.command_manager.get_term("ee_pose")
         stage = omni.usd.get_context().get_stage()
         model = kinematics.UsdArmKinematics(stage, "/World/envs/env_0/Robot")
+        policy = wrapped = None
+        if args.controller == "policy":
+            import hashlib
+            from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+            from rsl_rl.runners import OnPolicyRunner
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.agents.rsl_rl_ppo_cfg import SuiteBaselinePPORunnerCfg
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.env_cfg import PRESETS
+            terms = lambda group: [k for k, v in group.to_dict().items() if isinstance(v, dict) and "func" in v]  # noqa: E731
+            train_terms, eval_terms = terms(PRESETS["train-t1"]().observations.policy), terms(cfg.observations.policy)
+            if train_terms != eval_terms:
+                raise ValueError(f"T1 policy observation differs from train-t1: {eval_terms} vs {train_terms}")
+            wrapped = RslRlVecEnvWrapper(env)
+            runner = OnPolicyRunner(wrapped, SuiteBaselinePPORunnerCfg().to_dict(), log_dir=None, device=env.device)
+            runner.load(str(args.checkpoint))
+            policy = runner.get_inference_policy(device=env.device)
+            if env.observation_manager.group_obs_dim["policy"] != (95,):
+                raise ValueError(f"Expected the 95-dim suite observation, got {env.observation_manager.group_obs_dim}")
         hashes = protocol.asset_hashes(robot.cfg.spawn.usd_path)
         versions = {}
         for name in ("isaacsim", "isaaclab", "robot-lab", "torch", "numpy", "scipy", "rsl-rl-lib"):
@@ -233,6 +256,8 @@ def main():
             sampler=protocol.SAMPLER, target_counts=counts,
             protocol_counts=(counts["fixed_count"], counts["circle_count"]) == (protocol.SAMPLER["fixed_count"], protocol.SAMPLER["circle_count"]),
             num_envs=env.num_envs, physics_dt_s=env.physics_dt, control_dt_s=env.step_dt,
+            checkpoint=None if args.checkpoint is None else dict(
+                path=str(args.checkpoint), sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()),
             payload_mass_kg=0.0, image_id=os.environ["T1_IMAGE_ID"], gpu_uuid=os.environ["ISAAC_GPU_UUID"],
             image_tag=os.environ.get("T1_IMAGE_TAG"),
             gpu_name=torch.cuda.get_device_name(env.device) if str(env.device).startswith("cuda") else None,
@@ -325,8 +350,12 @@ def main():
                 for _ in range(max_steps):
                     if not app.is_running() or all(done):
                         break
-                    offsets = torch.zeros(env.num_envs, 22, device=env.device)
-                    for i in range(len(batch)):
+                    if policy is not None:
+                        with torch.inference_mode():
+                            offsets = policy(wrapped.get_observations())
+                    else:
+                        offsets = torch.zeros(env.num_envs, 22, device=env.device)
+                    for i in range(len(batch) if policy is None else 0):
                         t = float(env.episode_length_buf[i])*env.step_dt
                         if args.controller == "hold" or done[i] or t < 2.0 - 1e-9:
                             continue
