@@ -19,6 +19,10 @@ def main():
     parser.add_argument("--num-envs", type=int, default=4096)
     parser.add_argument("--steps", type=int, default=200)
     parser.add_argument("--warmup", type=int, default=20)
+    parser.add_argument("--no-goal-filter", action="store_true",
+                        help="T4 presets: disable the §6 payload goal filter (no pinned feasibility artifact yet)")
+    parser.add_argument("--arm-strength", type=float, default=None,
+                        help="T4 presets: pinned feasibility artifact to use (payload.feasibility_arm_strength)")
     parser.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(parser)
@@ -36,6 +40,14 @@ def main():
         cfg = PRESETS[args.preset]()
         cfg.scene.num_envs = args.num_envs
         cfg.sim.device = args.device
+        payload = getattr(cfg, "payload", None)
+        if args.no_goal_filter and payload is not None:
+            payload.filter_goals = False
+        if args.arm_strength is not None and payload is not None:
+            payload.feasibility_arm_strength = args.arm_strength
+        result["payload_enabled"] = bool(payload is not None and payload.enabled)
+        result["goal_filter"] = bool(result["payload_enabled"] and payload.filter_goals)
+        result["feasibility_arm_strength"] = payload.feasibility_arm_strength if result["goal_filter"] else None
         env = gym.make(f"RobotLab-Isaac-Suite-Train-{IDS[args.preset]}-Unitree-B2W-Z1-v0", cfg=cfg).unwrapped
         env.reset(seed=17)
         gen = torch.Generator(device=env.device).manual_seed(1781)
@@ -46,9 +58,12 @@ def main():
                 env.step(torch.randn(env.num_envs, 22, device=env.device, generator=gen))
                 resets[0] += int(env.reset_buf.sum())
 
+        term = env.event_manager.get_term_cfg("payload").func \
+            if "payload" in env.event_manager.active_terms.get("reset", []) else None
         with torch.inference_mode():
             run(args.warmup)
             resets[0] = 0
+            setter0 = (term.setter_s, term.setter_calls) if term is not None else None
             torch.cuda.synchronize()
             t0 = time.perf_counter()
             run(args.steps)
@@ -56,9 +71,11 @@ def main():
             wall = time.perf_counter() - t0
         result.update(status="passed", wall_s=wall, env_steps_per_s=args.num_envs * args.steps / wall,
                       ms_per_step=1e3 * wall / args.steps, resets_per_step=resets[0] / args.steps)
-        if "payload" in env.event_manager.active_terms.get("reset", []):
-            term = env.event_manager.get_term_cfg("payload").func
-            result["payload_setter"] = dict(calls=term.setter_calls, mean_ms=1e3 * term.setter_s / max(term.setter_calls, 1))
+        if term is not None:
+            calls, secs = term.setter_calls - setter0[1], term.setter_s - setter0[0]
+            # Timed window only (warmup and the initial reset excluded): host-side composite + PhysX setter time.
+            result["payload_setter"] = dict(calls=calls, total_s=secs, mean_ms=1e3 * secs / max(calls, 1),
+                                            ms_per_env_step=1e3 * secs / args.steps, fraction_of_wall=secs / wall)
         sampler = env.command_manager.get_term("tcp_target").sampler
         result["sampler"] = sampler.rates()
         print(json.dumps(result, indent=1), flush=True)

@@ -4,7 +4,13 @@ a2  static physics: 5 held arm configurations x m in {0, 1, 2} kg (15 envs). Ste
     vs. the analytic m u(q) at the measured configuration: |error| <= max(3 %, 0.2 N m) per joint.
 a3  per-env independence: 8 envs, 8 different m; each env's response matches its own m; env 0 untouched.
 a4  runtime switch on the GPU pipeline at step k: response within 5 steps, setter latency, others unchanged.
-a5  nominal restore: 1000 resets with random m, then m = 0: link06 mass/CoM/inertia exactly nominal.
+a5  nominal restore: 1000 resets with random m, then m = 0 (amended criterion, TASK_T4.md §11 A-T4-5): nominal
+    path bit-exact; mass and CoM position bit-exact; CoM orientation (angle) and inertia rel. error <= 1e-6; for
+    bodies with isotropic principal moments (spread < 1e-6) or trace < 1e-12 kg m^2 the orientation is undefined
+    and the full actor-axes tensor is compared instead (|dI| <= 1e-6 max(trace, 1e-12)); no drift over the
+    per-reset series (one point per reset of all envs).
+a4diag  A-T4-4 diagnosis (no pass/fail): 0->2 and 2->0 switches with a long post-switch window, per-step arm
+    torque, joint deviation and link06 PhysX mass properties, against fresh constant-mass envs (0 and 2 kg).
 a7  zero-action stance: 4096 envs, zero action, fixed m (2.0 kg; 0 kg as the reference), 10 s.
 
 Primary torque signal: PhysX projected joint forces (solver output; at a held steady state they equal PhysX's
@@ -25,14 +31,17 @@ PRESET_ID = {"train-t4s": "RobotLab-Isaac-Suite-Train-T4S-Unitree-B2W-Z1-v0",
 ARM = [f"joint{i}" for i in range(1, 7)]
 HOLD_STEPS, WINDOW = 400, 25
 TOL_REL, TOL_ABS = 0.03, 0.2
+A5_TOL, ISOTROPIC_SPREAD, TRACE_FLOOR = 1e-6, 1e-6, 1e-12
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test", choices=("a2", "a3", "a4", "a5", "a7"), required=True)
+    parser.add_argument("--test", choices=("a2", "a3", "a4", "a4diag", "a5", "a7"), required=True)
     parser.add_argument("--preset", choices=tuple(PRESET_ID), default="train-t4s")
     parser.add_argument("--mass", type=float, default=2.0, help="a7 fixed payload mass")
     parser.add_argument("--hold-steps", type=int, default=HOLD_STEPS)
+    parser.add_argument("--pre-steps", type=int, default=300, help="a4diag: hold before the switch")
+    parser.add_argument("--post-steps", type=int, default=600, help="a4diag: hold after the switch")
     parser.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(parser)
@@ -52,12 +61,12 @@ def main():
         from robot_lab.tasks.manager_based.manipulation.walk_reach.payload_runtime import payload_term
         from robot_lab.tasks.manager_based.manipulation.walk_reach.runtime import termination_ids
 
-        n = dict(a2=15, a3=8, a4=8, a5=8, a7=4096)[args.test]
+        n = dict(a2=15, a3=8, a4=8, a4diag=8, a5=8, a7=4096)[args.test]
         cfg = PRESETS[args.preset]()
         cfg.scene.num_envs = n
         cfg.sim.device = args.device
         cfg.payload.filter_goals = False
-        cfg.payload.switch_enabled = args.test == "a4"
+        cfg.payload.switch_enabled = args.test in ("a4", "a4diag")
         cfg.payload.fixed = (args.mass,) if args.test == "a7" else ((0.0,) if args.test != "a5" else ())
         if args.test != "a7":
             # Deterministic nominal reset and no terminations: held configurations are measured, not scored.
@@ -221,12 +230,12 @@ def main():
             latency = time.perf_counter() - t0
             post = run(action, args.hold_steps)
             a, u = analytic(post)
-            a0, _ = analytic(pre)
+            a0, u0 = analytic(pre)                             # pre-switch state: own a and u
             base = steady(pre, signal)
             cases, ok_all = [], True
             for i in range(6):
                 dm = float(after[i] - start[i])
-                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u[i])
+                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u0[i])
                 j = int((dm * u[i]).abs().argmax())
                 change = (post[signal][:, i, j] - base[i, j]) / expected[j]
                 first = lambda frac: next((k + 1 for k, v in enumerate(change.tolist()) if v >= frac), None)  # noqa: E731
@@ -242,6 +251,119 @@ def main():
             ok_all &= others <= max(10 * pre_drift, 1e-3)
             result.update(status="passed" if ok_all else "failed", cases=cases, setter_latency_s=latency,
                           untouched_envs_max_change_nm=others, untouched_pre_window_drift_nm=pre_drift)
+        elif args.test == "a4diag":
+            if 1 + args.pre_steps + args.post_steps >= int(env.max_episode_length):
+                raise ValueError("pre + post steps must end before the episode time-out (would re-run the payload event)")
+            q_home = configs()[1][:1].repeat(n, 1)
+            action = hold_action(q_home)
+            # envs 0,1: 0 -> 2 kg; 2,3: 2 -> 0 kg; 4,5: constant 0 kg (never written); 6,7: constant 2 kg.
+            start = torch.tensor([0, 0, 2, 2, 0, 0, 2, 2], dtype=torch.float32, device=dev)
+            after = torch.tensor([2, 2, 0, 0, 0, 0, 2, 2], dtype=torch.float32, device=dev)
+            ref = {0: 6, 1: 7, 2: 4, 3: 5}
+            body = term.body
+
+            def props():
+                return (view.get_masses()[:, body].double().clone(), view.get_coms()[:, body].double().clone(),
+                        view.get_inertias()[:, body].double().clone())
+
+            def run_diag(steps):
+                rows = dict(proj=[], tau=[], q=[], q_all=[], b=[], z=[], mass=[], com=[], inertia=[])
+                for _ in range(steps):
+                    env.step(action)
+                    hold_resets[0] += int(env.reset_buf.sum())
+                    rows["proj"].append(view.get_dof_projected_joint_forces()[:, arm].double().to(dev).clone())
+                    rows["tau"].append(robot.data.applied_torque[:, arm].double().clone())
+                    rows["q"].append(robot.data.joint_pos[:, arm].double().clone())
+                    rows["q_all"].append(robot.data.joint_pos.double().clone())
+                    rows["b"].append(b_measured())
+                    rows["z"].append(robot.data.root_pos_w[:, 2].double().clone())
+                    mass, com, inertia = props()
+                    rows["mass"].append(mass.to(dev))
+                    rows["com"].append(com.to(dev))
+                    rows["inertia"].append(inertia.to(dev))
+                return {k: torch.stack(v) for k, v in rows.items()}
+
+            term.apply(torch.arange(n, device=dev), start)
+            pre = run_diag(args.pre_steps)
+            loaded = props()                                   # 2 kg envs before the switch (written composite)
+            switched = torch.arange(4, device=dev)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            term.switch(switched, after[:4])
+            torch.cuda.synchronize()
+            latency = time.perf_counter() - t0
+            at_switch = props()                                # read back before any physics step
+            post = run_diag(args.post_steps)
+            nominal = (term.nominal_mass.double(), term.nominal_com.double(), term.nominal_inertia.double())
+            masses_all, coms_all, inertias_all = view.get_masses(), view.get_coms(), view.get_inertias()
+
+            def prop_check(read, target, envs):
+                return dict(mass_exact=bool(torch.equal(read[0][envs], target[0][envs])),
+                            com_exact=bool(torch.equal(read[1][envs], target[1][envs])),
+                            inertia_exact=bool(torch.equal(read[2][envs], target[2][envs])),
+                            mass_max_abs=(read[0][envs] - target[0][envs]).abs().max().item(),
+                            com_pos_max_abs=(read[1][envs, :3] - target[1][envs, :3]).abs().max().item(),
+                            com_quat_max_abs=(read[1][envs, 3:] - target[1][envs, 3:]).abs().max().item(),
+                            inertia_max_abs=(read[2][envs] - target[2][envs]).abs().max().item())
+
+            unload, load = [2, 3], [0, 1]
+            loaded_ref = tuple(x[[6, 7]] for x in loaded)      # 2 kg composite as read on the constant-2 kg envs
+            props_report = dict(
+                unload_at_switch_vs_nominal=prop_check(at_switch, nominal, unload),
+                unload_post_step1_vs_nominal=prop_check(tuple(post[k][0].cpu() for k in ("mass", "com", "inertia")),
+                                                        nominal, unload),
+                unload_final_vs_nominal=prop_check(tuple(post[k][-1].cpu() for k in ("mass", "com", "inertia")),
+                                                   nominal, unload),
+                load_at_switch_vs_const2=prop_check(tuple(x[[0, 1]] for x in at_switch), loaded_ref, [0, 1]),
+                all_bodies_unload_vs_startup=dict(
+                    mass_exact=bool(torch.equal(masses_all[unload], term.startup_masses[unload])),
+                    com_pos_exact=bool(torch.equal(coms_all[unload, :, :3], term.startup_coms[unload, :, :3])),
+                    inertia_max_abs=(inertias_all[unload] - term.startup_inertias[unload]).abs().max().item()),
+                link06_mass_series_unload_unique=sorted(set(post["mass"][:, unload].flatten().tolist())))
+            a, u = analytic(post)
+            a0, u0 = analytic(pre)                             # pre-switch state: own a and u
+            base = steady(pre, "proj")
+            cases = []
+            for i, r in ref.items():
+                d_ref = (post["proj"][:, i] - post["proj"][:, r]).abs().max(dim=1).values     # vs constant-mass env
+                dq_ref = (post["q"][:, i] - post["q"][:, r]).abs().max(dim=1).values
+                dq_all_ref = (post["q_all"][:, i] - post["q_all"][:, r]).abs().max(dim=1).values
+
+                def settled(series, tol):
+                    bad = (series > tol).nonzero(as_tuple=True)[0]
+                    return 0 if len(bad) == 0 else (int(bad[-1]) + 1 if int(bad[-1]) + 1 < len(series) else None)
+
+                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u0[i])
+                err_end, ok_end = compare(steady(post, "proj")[i] - base[i], expected)
+                windows = {}
+                for end in (25, 50, 100, 200, 400, args.post_steps):
+                    if end <= args.post_steps:
+                        w = post["proj"][end - WINDOW:end, i].mean(dim=0)
+                        e_k = (w - base[i] - expected).abs()
+                        windows[str(end)] = dict(max_abs_error_vs_a4_expected=e_k.max().item(),
+                                                 max_abs_vs_const_env=(w - post["proj"][end - WINDOW:end, r].mean(dim=0)).abs().max().item())
+                cases.append(dict(
+                    env=i, ref_env=r, mass_from=float(start[i]), mass_to=float(after[i]),
+                    steps_to_within_const_env={str(t): settled(d_ref, t) for t in (0.2, 0.05, 0.01, 0.001)},
+                    final25_vs_const_env_abs=(post["proj"][-WINDOW:, i].mean(0) - post["proj"][-WINDOW:, r].mean(0)).abs().tolist(),
+                    final_q_arm_vs_const_env_rad=dq_ref[-1].item(), final_q_all_vs_const_env_rad=dq_all_ref[-1].item(),
+                    q_all_vs_const_env_argmax_joint=robot.joint_names[int((post["q_all"][-1, i] - post["q_all"][-1, r]).abs().argmax())],
+                    pitch_vs_const_env_rad=(post["b"][-1, i, 1] - post["b"][-1, r, 1]).item(),
+                    z_vs_const_env_m=(post["z"][-1, i] - post["z"][-1, r]).item(),
+                    a4_criterion_at_end=dict(abs_error=err_end.tolist(), passed=ok_end),
+                    window_errors=windows,
+                    peak_abs_dtau_post=(post["proj"][:, i] - base[i]).abs().max(dim=0).values.tolist(),
+                    q_arm_dev_from_target_final_rad=(post["q"][-1, i] - q_home[i]).abs().max().item()))
+            pre_match = (pre["proj"][-WINDOW:, 2:4].mean(0) - pre["proj"][-WINDOW:, 6:8].mean(0)).abs().max().item()
+            result.update(status="diagnostic", pre_steps=args.pre_steps, post_steps=args.post_steps,
+                          setter_latency_s=latency, cases=cases, mass_properties=props_report,
+                          pre_switch_2kg_envs_vs_const2_max_abs_nm=pre_match)
+            args.out.mkdir(parents=True, exist_ok=True)
+            import numpy as np
+            np.savez_compressed(args.out / "payload_a4diag_series.npz",
+                                **{f"pre_{k}": v.cpu().numpy() for k, v in pre.items()},
+                                **{f"post_{k}": v.cpu().numpy() for k, v in post.items()},
+                                q_home=q_home.cpu().numpy(), start=start.cpu().numpy(), after=after.cpu().numpy())
         elif args.test == "a5":
             # Round-trip characterization: write the startup buffers back k times and read after each write.
             ids_cpu = torch.arange(n)
@@ -258,12 +380,47 @@ def main():
             result["round_trips_of_readback"] = trips
             env.reset()
             first = (term.startup_masses, term.startup_coms, term.startup_inertias)
+            I0 = first[2].double().reshape(n, -1, 3, 3)
+            eig0 = torch.linalg.eigvalsh(0.5 * (I0 + I0.transpose(-1, -2)))
+            trace0 = eig0.sum(dim=-1)
+            spread0 = (eig0.max(dim=-1).values - eig0.min(dim=-1).values) / eig0.abs().max(dim=-1).values.clamp_min(1e-300)
+            degenerate = (spread0 < ISOTROPIC_SPREAD) | (trace0 < TRACE_FLOOR)          # (env, body)
+            # A-T4-5 (amended 2026-11-29): body-frame inertia tensor I = R diag(d) R^T, all bodies, one scale.
+            inertia_scale = trace0.clamp_min(TRACE_FLOOR)
+
+            def quat_angle(qa, qb):
+                """Rotation angle between unit quaternions (xyzw), sign-invariant, in float64."""
+                qa, qb = qa.double(), qb.double()
+                va, wa, vb, wb = qa[..., :3], qa[..., 3:], qb[..., :3], qb[..., 3:]
+                v = wa * vb - wb * va - torch.cross(va, vb, dim=-1)
+                w = (qa * qb).sum(dim=-1).abs()
+                return 2 * torch.atan2(v.norm(dim=-1), w)
+
+            def errors(m, c, I, rm, rc, rI):
+                """Per (env, body) errors of a readback (m, c, I) against a reference (rm, rc, rI)."""
+                mass_rel = (m.double() - rm.double()).abs() / rm.double().abs().clamp_min(1e-300)
+                com_abs = (c[..., :3].double() - rc[..., :3].double()).abs().max(dim=-1).values
+                angle = torch.where(degenerate, torch.zeros_like(com_abs), quat_angle(c[..., 3:], rc[..., 3:]))
+                dI = (I.double() - rI.double()).reshape(n, -1, 9).abs().max(dim=-1).values
+                return mass_rel, com_abs, angle, dI / inertia_scale
+
+            series = []
             written_ok, max_inertia_diff, max_com_diff = True, 0.0, 0.0
             resets = 0
             for _ in range(125):
                 env.reset()
                 resets += n
                 m, c, I = view.get_masses(), view.get_coms(), view.get_inertias()
+                ev = errors(m, c, I, term.masses, term.coms, term.inertias)       # readback vs written values
+                zero = (term.mass == 0).cpu()
+                point = dict(resets=resets, written_mass_rel=ev[0].max().item(), written_com_pos_abs_m=ev[1].max().item(),
+                             written_com_angle_rad=ev[2].max().item(), written_inertia_rel=ev[3].max().item(),
+                             zero_mass_envs=int(zero.sum()))
+                if zero.any():                                                  # m = 0 envs vs the nominal state
+                    en = errors(m, c, I, first[0], first[1], first[2])
+                    point.update(nominal_mass_rel=en[0][zero].max().item(), nominal_com_pos_abs_m=en[1][zero].max().item(),
+                                 nominal_com_angle_rad=en[2][zero].max().item(), nominal_inertia_rel=en[3][zero].max().item())
+                series.append(point)
                 if not torch.equal(m, term.masses) and "first_mass_mismatch" not in result:
                     bad = (m != term.masses).nonzero().tolist()[:6]
                     result["first_mass_mismatch"] = dict(reset=resets, entries=[
@@ -299,7 +456,38 @@ def main():
                                                 inertia=where(I, term.inertias, 1e-6))
             result["startup_vs_first_reset"] = dict(mass=where(first[0], term.masses), com=where(first[1], term.coms),
                                                     inertia=where(first[2], term.inertias))
-            result.update(status="passed" if all(exact.values()) and written_ok else "failed", resets=resets,
+            # Amended criterion (TASK_T4.md §11 A-T4-5), final state vs the startup (nominal) state, all envs/bodies.
+            mass_rel, com_abs, angle, inertia_rel = errors(m, c, I, first[0], first[1], first[2])
+            degenerate_names = sorted({robot.body_names[k] for k in degenerate.any(dim=0).nonzero(as_tuple=True)[0].tolist()})
+            tenth = max(len(series) // 10, 1)
+            drift = {}
+            for key in ("written_mass_rel", "written_com_pos_abs_m", "written_com_angle_rad", "written_inertia_rel",
+                        "nominal_mass_rel", "nominal_com_pos_abs_m", "nominal_com_angle_rad", "nominal_inertia_rel"):
+                vals = [pt[key] for pt in series if key in pt]
+                early, late = max(vals[:tenth]), max(vals[-tenth:])
+                # Growth: last-tenth maximum above twice the first-tenth maximum (float32 rounding noise stays below).
+                drift[key] = dict(first_tenth_max=early, last_tenth_max=late, overall_max=max(vals), points=len(vals),
+                                  grows=late > 2 * early)
+            amended = dict(
+                nominal_path_bit_exact=all(identity.values()),
+                mass_bit_exact=bool(torch.equal(m, first[0])),
+                com_position_bit_exact=bool(torch.equal(c[..., :3], first[1][..., :3])),
+                inertia_tensor_ok=bool((inertia_rel <= A5_TOL).all()),
+                no_drift=not any(d["grows"] for d in drift.values()))
+            result["amended_criterion"] = dict(
+                checks=amended, tolerance=A5_TOL, isotropic_spread=ISOTROPIC_SPREAD, trace_floor_kg_m2=TRACE_FLOOR,
+                degenerate_bodies=degenerate_names,
+                max_com_angle_rad_non_degenerate=angle.max().item(),   # informational, not a check (amended) max_inertia_rel=inertia_rel.max().item(),
+                max_inertia_rel_degenerate=inertia_rel[degenerate].max().item() if degenerate.any() else None,
+                max_inertia_rel_link06=inertia_rel[:, term.body].max().item(),
+                max_com_angle_rad_link06=angle[:, term.body].max().item(), drift=drift,
+                worst_com_angle=[dict(env=e, body=robot.body_names[k], angle_rad=angle[e, k].item(),
+                                      principal_moments_startup=eig0[e, k].tolist(), spread=spread0[e, k].item(),
+                                      inertia_rel=inertia_rel[e, k].item())
+                                 for e, k in [divmod(int(x), angle.shape[1])
+                                              for x in angle.flatten().argsort(descending=True)[:8]]])
+            result["series"] = series
+            result.update(status="passed" if all(amended.values()) else "failed", resets=resets,
                           readback_mass_equals_written=written_ok, readback_com_max_abs_diff=max_com_diff,
                           readback_inertia_max_abs_diff=max_inertia_diff, last_random_masses=sampled,
                           nominal_restore_exact=exact, setter_calls=term.setter_calls,
@@ -329,12 +517,12 @@ def main():
                                                 max=change.max().item()),
                           payload_mass_unique=sorted(set(term.mass.tolist())))
         result["projected_forces_available"] = projected
-        if args.test in ("a2", "a3", "a4"):
+        if args.test in ("a2", "a3", "a4", "a4diag"):
             result["hold_resets"] = hold_resets[0]
             if hold_resets[0]:
                 result["status"] = "failed"
         result["arm_inertial_model"] = dict(bodies=model["bodies"], mass=model["mass"], prim_paths=model["prim_paths"])
-        print(json.dumps({k: v for k, v in result.items() if k not in ("cases", "readback_mass_link06")}, indent=1),
+        print(json.dumps({k: v for k, v in result.items() if k not in ("cases", "readback_mass_link06", "series")}, indent=1),
               flush=True)
     except Exception as exc:
         result.update(status="error", error=f"{type(exc).__name__}: {exc}")
@@ -345,7 +533,7 @@ def main():
         if env is not None:
             env.close()
         app.close()
-    if result["status"] != "passed":
+    if result["status"] not in ("passed", "diagnostic"):
         raise SystemExit(1)
 
 

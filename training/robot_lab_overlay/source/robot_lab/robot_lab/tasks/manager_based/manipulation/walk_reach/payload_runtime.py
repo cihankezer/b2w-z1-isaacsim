@@ -40,12 +40,15 @@ def payload_term(env):
 def goal_filter(env, payload, pool_sha256, device):
     """§6 sampler filter from the pinned feasibility artifact (checked loader; every mismatch is a hard error)."""
     from .runtime import LOGS
-    path = payload.feasibility_path or os.environ.get("T4_PAYLOAD_FEASIBILITY", "") or (
-        str(LOGS / PL.FEASIBILITY_FILE) if PL.FEASIBILITY_FILE else "")
-    if not path:
-        raise ValueError("No pinned payload feasibility artifact (run evaluation/build_payload_feasibility.py)")
-    arrays, meta = PL.load_feasibility(path, payload.feasibility_sha256 or PL.FEASIBILITY_SHA256,
-                                       payload.feasibility_arrays_sha256 or PL.FEASIBILITY_ARRAYS_SHA256)
+    k = float(payload.feasibility_arm_strength)
+    pin = PL.FEASIBILITY.get(k)
+    if pin is None:
+        raise ValueError(f"No pinned payload feasibility artifact for arm strength {k} (pinned: {sorted(PL.FEASIBILITY)})")
+    path = payload.feasibility_path or os.environ.get("T4_PAYLOAD_FEASIBILITY", "") or str(LOGS.parents[3] / pin["file"])
+    arrays, meta = PL.load_feasibility(path, payload.feasibility_sha256 or pin["sha256"],
+                                       payload.feasibility_arrays_sha256 or pin["arrays_sha256"])
+    if meta["config"].get("arm_strength", 1.0) != k:
+        raise ValueError(f"Feasibility artifact arm strength {meta['config'].get('arm_strength', 1.0)} != {k}")
     if meta["inputs"]["train_pool_sha256"] != pool_sha256:
         raise ValueError("Feasibility artifact was built for a different training pool")
     cfg = meta["config"]
@@ -54,8 +57,9 @@ def goal_filter(env, payload, pool_sha256, device):
     robot = env.scene["robot"]
     arm = robot.find_joints(ARM_JOINTS, preserve_order=True)[0]
     resolved = robot.data.joint_effort_limits[0, arm].double().cpu()
-    if not torch.equal(resolved, torch.as_tensor(arrays["tau_max"], dtype=torch.float64)):
-        raise ValueError(f"Resolved arm effort limits {resolved.tolist()} differ from the artifact")
+    if not torch.equal(resolved, torch.as_tensor(arrays.get("tau_max_resolved", arrays["tau_max"]), dtype=torch.float64)) \
+            or not torch.equal(k * resolved, torch.as_tensor(arrays["tau_max"], dtype=torch.float64)):
+        raise ValueError(f"Resolved arm effort limits {resolved.tolist()} (k = {k}) differ from the artifact")
     masses = [float(m) for m in payload.fixed] or [0.0, float(payload.mass_range_kg[1])]
     top = max(masses)
     if float(arrays["home_m_max"][0]) < top:

@@ -31,6 +31,8 @@ def sha(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
+    parser.add_argument("--arm-strength", type=float, default=1.0,
+                        help="k: arm motor strength; the screen uses k * resolved effort limits (stored as tau_max)")
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(parser)
     args = parser.parse_args()
@@ -59,7 +61,10 @@ def main():
         env = gym.make("RobotLab-Isaac-Suite-Train-T4-Unitree-B2W-Z1-v0", cfg=cfg).unwrapped
         robot = env.scene["robot"]
         arm = robot.find_joints(ARM_JOINTS, preserve_order=True)[0]
-        tau_max = robot.data.joint_effort_limits[0, arm].double().cpu()
+        tau_max_resolved = robot.data.joint_effort_limits[0, arm].double().cpu()
+        if not 0 < args.arm_strength <= 1:
+            raise ValueError(f"--arm-strength must be in (0, 1], got {args.arm_strength}")
+        tau_max = args.arm_strength * tau_max_resolved
         link06 = robot.find_bodies([cfg.payload.body_name])[0]
         model = PL.usd_arm_inertia(omni.usd.get_context().get_stage(), "/World/envs/env_0/Robot")
         gripper = robot.find_joints(["jointGripper"])[0][0]
@@ -140,13 +145,14 @@ def main():
                       t1_m_max=m_max["t1"].astype(np.float32),
                       t2_target_ids=np.asarray(t2["target_id"]), t2_m_max=m_max["t2"].astype(np.float32),
                       home_m_max=home_m_max.astype(np.float32), tau_max=tau_max.numpy(),
+                      tau_max_resolved=tau_max_resolved.numpy(),
                       train_height_band=band["train"].astype(np.int8), eval_height_band=band["eval"].astype(np.int8),
                       t1_height_band=band["t1"].astype(np.int8), t2_height_band=band["t2"].astype(np.int8))
         usd = cfg.scene.robot.spawn.usd_path
         usd_host = ROOT / Path(usd).relative_to("/workspace") if usd.startswith("/workspace") else Path(usd)
         meta = dict(
             artifact="t4-payload-feasibility", task_protocol="TASK_T4 v0.9.1 §6", version=1,
-            config=dict(fraction=PL.FEASIBLE_FRACTION,
+            config=dict(fraction=PL.FEASIBLE_FRACTION, arm_strength=args.arm_strength,
                         m_cap_kg=PL.M_CAP_KG, segment_points=PL.SEGMENT_POINTS, levels=list(LEVELS),
                         payload_point=model["payload_point"], com_offset=[0.0, 0.0, 0.0],
                         gravity_m_s2=PL.GRAVITY_M_S2, tau_max_source="robot.data.joint_effort_limits (resolved, composed)",
@@ -167,6 +173,7 @@ def main():
         np.savez_compressed(out, metadata=np.array(json.dumps(meta, sort_keys=True)), **arrays)
         report.update(status="stop" if stops else "passed", stops=stops, file=str(out), file_sha256=sha(out),
                       arrays_sha256=meta["arrays_sha256"], home=meta["home"], tau_max=tau_max.tolist(),
+                      arm_strength=args.arm_strength, tau_max_resolved=tau_max_resolved.tolist(),
                       link06_body_index=int(link06[0]), coverage=table, model_mass=model["mass"],
                       physx_mass_check_max_abs=max(mass_check))
         print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=1), flush=True)

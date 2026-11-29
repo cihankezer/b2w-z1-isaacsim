@@ -16,6 +16,8 @@ def main():
     parser.add_argument("--preset", choices=("t1", "t2", "train-t1", "train-t1t2", "train-t3", "train-t4s", "train-t4"),
                         required=True)
     parser.add_argument("--payload-fixed", type=float, nargs="*", help="T4 presets: fixed payload masses (kg)")
+    parser.add_argument("--no-goal-filter", action="store_true",
+                        help="T4 presets: disable the §6 payload goal filter (no pinned feasibility artifact yet)")
     parser.add_argument("--steps", type=int, default=1200)
     parser.add_argument("--num-envs", type=int, default=8)
     parser.add_argument("--reference", type=Path)
@@ -53,6 +55,8 @@ def main():
             task = f"RobotLab-Isaac-Suite-Train-{label}-Unitree-B2W-Z1-v0"
             if args.payload_fixed is not None:
                 cfg.payload.fixed = tuple(args.payload_fixed)
+            if args.no_goal_filter:
+                cfg.payload.filter_goals = False
         cfg.scene.num_envs = args.num_envs
         cfg.sim.device = args.device
         env = gym.make(task, cfg=cfg).unwrapped

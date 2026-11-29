@@ -23,6 +23,7 @@ class PayloadCfg:
     fixed: tuple = ()                          # () = random; else env i gets fixed[i % len(fixed)] kg
     switch_enabled: bool = False               # evaluation-only runtime switch hook (p_switch = 0 in training)
     curriculum_m_max: bool = False             # exists, must stay off (no payload curriculum without approval)
+    feasibility_arm_strength: float = 1.0      # pinned artifact (payload.py FEASIBILITY); nominal eval 1.0, T4 training presets 0.8
     feasibility_path: str = ""                 # empty: T4_PAYLOAD_FEASIBILITY or the pinned path (payload_runtime)
     feasibility_sha256: str = ""               # empty: the pins in walk_reach/payload.py (diagnostics may override)
     feasibility_arrays_sha256: str = ""
