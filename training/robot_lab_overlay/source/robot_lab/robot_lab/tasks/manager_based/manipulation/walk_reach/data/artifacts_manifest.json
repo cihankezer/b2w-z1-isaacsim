@@ -441,5 +441,27 @@
     "size_bytes": 1024
    }
   }
+ },
+ "wp1_usd_material_probe_20261129": {
+  "status": "Read-only USD physics-material probe of robots_usd/b2w_z1_gripper.usd (CPU-only container, no GPU, no network); no robot physics material, no material:binding:physics (WP1_DR_TEACHER_STUDENT.md §6.2 item 2)",
+  "root": "repos/robot_lab/logs/wp1",
+  "artifacts": {
+   "usd-material-probe/PROVENANCE.txt": {
+    "file_sha256": "c6217125fa77f00b535d47c032360273b497d21398af69c4e699fa16fe5e7239",
+    "size_bytes": 2314
+   },
+   "usd-material-probe/probe_usd_materials.py": {
+    "file_sha256": "486eacd30f238ab71d35426fcb804d007b3cf117b1dc9edf88e51185c1f90321",
+    "size_bytes": 3473
+   },
+   "usd-material-probe/stderr.txt": {
+    "file_sha256": "4fe3f18c331dffcd26d6fb2c8ad0cd00580f8182dd3e02efae48c162c36e9673",
+    "size_bytes": 485
+   },
+   "usd-material-probe/usd_materials.json": {
+    "file_sha256": "d7db6f6ba30b28966abc85ae7b6215f37b61a351f0fac1dd32a1779be7c0d70a",
+    "size_bytes": 46693
+   }
+  }
  }
 }
