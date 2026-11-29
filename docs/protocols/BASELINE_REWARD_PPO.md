@@ -180,6 +180,7 @@ Use the Isaac Lab Go2 rsl_rl defaults unless stated otherwise:
 | B-D11 | PPO `entropy_coef` = 0.0 (was 0.01); std 0.25 (B-D10) and B-D8/B-D9 unchanged. Reason: in the third B-5 run the policy std grew 0.25 → 0.66 without converging. Researcher decision, 2026-11-26 |
 | B-D12 | B-5 closed as **pipeline verified** (researcher decision, 2026-11-26): it caught the reward-scale problem (B-D8/B-D9); the remaining train-t1/train-t1t2 episode-length failure (standing drift D dominant) is a learning question, not a pipeline fault. B-5 is not counted as passed for those two presets |
 | B-D9 | Non-timeout termination penalty P = 3 per termination: `is_terminated` term, weight −150 with dt = 0.02; time-outs excluded. `init_noise_std` stays 1.0. Researcher decision, 2026-11-26 |
+| B-D13 | **Nominal baseline v0.9 frozen** (researcher decision, 2026-11-27): §3 reward with σ_p 0.25, σ_o 0.5, M 10, other §5 values unchanged; O1 = B-D8 (Ω-normalized power/torque), O3 = B-D9 (termination penalty −150); PPO §6 with init_noise_std 0.25 (B-D10) and entropy_coef 0.0 (B-D11). Reference checkpoint `diag-wp1-train-t1-3000-20261126T212025Z-aab6eeb6/…/model_2999.pt`. σ_o = 1.0 and entropy_coef = 0.005 tested and rejected (WP1 sweep, §9). Accuracy gap open as P-1 |
 
 ## 9. Implementation and verification (2026-11-26)
 
@@ -372,3 +373,81 @@ Spearman ρ (all p < 0.03): d_θ vs target rotation from nominal 0.67, vs arm jo
 **5. PhysX "could not find USD prim or prim is not UsdGeomMesh"** (verified at runtime, `diag-physx-prim-probe-20261127T133626Z-fee47d89`). Source: `standing_ee/clearance.py:257`, the clearance model's `request_convex_collision_representation` on the 10 CollisionAPI prims that are Xforms: `{FL,FR,RL,RR}_calf/collisions/*/Scene`, `{FL,FR,RL,RR}_foot/collisions/*/Scene` (convexHull) and `z1/gripperStator|gripperMover/collisions/*/Scene` (convexDecomposition), each with one child `mesh`. One error per query, bracketed by log markers; the query on the child mesh returns `RESULT_ERROR_INVALID_PARSING` without the message. 10 errors per clearance-model build (training: once at start; T1 eval: twice). The simulation uses these colliders: the wheel bodies have no other collider and carry 852.8 N of the 860.9 N robot weight after settling. Effect: none on simulated contacts, contact sensors or the EE frame (link06 pose comes from the articulation; link06 has its own cylinder collider). Only the CPU clearance geometry (T1 target sampler filters, T3 pool certification, self-clearance monitor) uses `approx_hull` for these 10 prims, as already recorded (`approx_hull_colliders`, TASK_T1.md).
 
 Stopped; no change chosen.
+
+Correction (researcher, 2026-11-27): for exp(−d/σ) the slope e^(−d/σ)/σ is maximal at σ = d. At d_θ ≈ 0.9 rad a **wider** σ_o raises the orientation slope (σ_o 1.0: 0.41/rad × r_reg·r_ep, vs 0.33/rad at 0.5 for the bare kernel); a narrower one lowers it. The chat report's remark that narrower σ_o fits item 4 was wrong.
+
+**Open items (recorded, no action now):**
+- O-1 Observation: the raw goal and TCP quaternions (obs[75:82], obs[82:89]) are not sign-canonicalised, and the axis-angle error (obs[92:95]) flips direction at θ = π. Candidate fix later; it changes observation values (requires retraining and an observation-version change).
+- O-2 Arm PD stiffness 100 N·m/rad gives 9 cm / 0.14 rad gravity sag for exact joint commands (oracle, item 1). Check against the real Z1 controller gains before WP5.
+
+### WP1 comparison sweep (2026-11-27; finished; stop gate)
+
+train-t1, 1000 iterations, 4096 envs, sequential in tmux `wp1-sweep` (`evaluation/diagnostics/run_sweep_t1.sh`). Each variant differs from the current baseline config in one item, set as a Hydra command-line override; code defaults are unchanged and no variant is a default. `agent.save_interval=50` (checkpoint cadence only) for per-joint std.
+
+| Run | Override |
+|---|---|
+| A | `env.rewards.rfm_core.params.parameters.sigma_o=1.0` (M = 10 unchanged) |
+| B | `agent.algorithm.entropy_coef=0.005` (constant) |
+| C | A + B |
+| Reference | existing 3000-iteration run (`diag-wp1-train-t1-3000-…aab6eeb6`) at iteration 1000 (`model_1000.pt`; checkpoints every 100, no twist/swing tags) |
+
+Override check (verified at runtime, 3-iteration smoke `diag-sweep-smoke-C-20261127T144631Z-ec9142cc`): resolved `params/env.yaml` sigma_o 1.0 (dataclass kept, other fields unchanged), `params/agent.yaml` entropy_coef 0.005 and save_interval 50, Hydra `overrides.yaml` lists the three; episode-mean r_eo 0.40 at d_θ ≈ 1.2 rad (consistent with σ_o 1.0, not 0.5).
+
+New diagnostics (not reward terms; no RNG use): `baseline_math.twist_swing` and step-weighted `SuiteReward/d_twist_step`, `d_swing_step` (twist about the tool axis link06 +x and swing, same convention as `t1_error_structure.py`); `summarize_training.py` reports them and per-joint action std from the checkpoints (legs mean, wheels mean, joint1–joint6). Test `test_twist_swing_split_about_tool_axis`; reward + T3 CPU tests 29 passed (`diag-baseline-b1-v3b-20261127T144428Z-f35050ed`).
+
+Evaluation: T1 protocol 2.1.0, 3 seeds (1101–1103), `--num-envs 10`, one process per checkpoint (A, B, C final `model_999.pt`; reference `model_1000.pt`).
+
+#### Sweep results (verified at runtime; GPU shared with another user's job, researcher-approved, so wall time and steps/s are not comparable)
+
+Runs: A `diag-wp1-sweep-A-sigma-o-1-20261127T144747Z-bc7ae222`, B `diag-wp1-sweep-B-ent-0005-20261127T153435Z-ac9e3700`, C `diag-wp1-sweep-C-both-20261127T161915Z-ca4d6894`; all exit 0. Full 50-iteration tables: `diag-wp1-sweep-summary-{A-sigma-o-1,B-ent-0005,C-both,ref}-*/artifacts/training_summary.csv`. Training, iterations 951–1000 (reference: twist/swing not logged; std per joint from `model_1000.pt`):
+
+| | d_p m | d_θ rad | twist / swing | std all | std j1…j6 | r_reg | ep. length | time-out / standing drift / body / arm |
+|---|---|---|---|---|---|---|---|---|
+| Ref | 0.155 | 0.938 | – | 0.071 | 0.09 0.09 0.11 0.11 0.11 0.12 | 0.956 | 980 | 0.93 / 0.04 / 0.02 / 0.02 |
+| A | 0.157 | 1.227 | 0.84 / 0.80 | 0.070 | 0.09 0.10 0.11 0.10 0.11 0.11 | 0.949 | 989 | 0.95 / 0.05 / 0.00 / 0.00 |
+| B | 0.450 | 1.462 | 0.84 / 1.18 | 1.144 | 1.83 1.60 1.71 1.61 1.32 1.53 | 0.023 | 69 | 0.00 / 0.91 / 0.08 / 0.00 |
+| C | 0.398 | 1.363 | 0.69 / 1.15 | 1.153 | 1.72 1.62 1.78 1.74 1.41 1.55 | 0.026 | 67 | 0.00 / 0.91 / 0.08 / 0.00 |
+
+- A tracks the reference in d_p, std, r_reg and survival; d_θ stalls at about 1.25 rad from iteration 550 on, while the reference keeps falling (1.18 → 0.94).
+- B and C fail the training gate: policy std grows monotonically from 0.26 to 1.15 (arm joints 1.3–1.8), episode length stays at 60–84 steps for all 1000 iterations, and standing drift ends 91 % of episodes. The policies never learn to stand. Inferred cause: with stock rsl_rl 3.1.2 the entropy term −0.005·H over 22 action dimensions outweighs the std gradient from the normalized advantages at this reward scale; not tested further.
+
+T1 evaluation (protocol 2.1.0, seeds 1101–1103, 150 fixed + 30 circle trials; per-target steady errors over surviving fixed targets via `t1_error_structure.py`, `diag-wp1-sweep-errstruct-*`):
+
+| | fixed survival | circle survival | d_p mean / median m | d_θ mean / median rad | twist / swing median rad | ≤ 5 cm | ≤ 0.1 rad | both | circle tracking d_p / d_θ |
+|---|---|---|---|---|---|---|---|---|---|
+| Ref 1000 | 0.953 ± 0.064 | 1.00 | 0.187 / 0.150 | 1.309 / 1.107 | 0.91 / 0.60 | 11/143 | 1/143 | 1/143 | 0.159 / 1.116 |
+| A | 0.987 ± 0.012 | 1.00 | 0.172 / 0.116 | 1.433 / 1.362 | 0.88 / 0.85 | 12/148 | 0/148 | 0/148 | 0.223 / 1.326 |
+| B | 0.000 | 0.00 | – | – | – | 0 | 0 | 0 | – |
+| C | 0.000 | 0.00 | – | – | – | 0 | 0 | 0 | – |
+
+B and C fail on every trial (B 165/180 standing drift, median at 1.7 s; C 174/180, median 0.9 s). Eval runs `diag-wp1-sweep-t1eval-{ref1000,A-sigma-o-1,B-ent-0005,C-both}-*`. No variant made default; the decision is the researcher's.
+
+### Nominal baseline v0.9: frozen (2026-11-27; B-D13)
+
+The nominal-baseline step (WP1 step 1: no DR, no teacher) is closed. The frozen configuration is the code default on branch `suite-v1.2` at the time of the 3000-iteration run; no value was changed by the sweep.
+
+| Item | Frozen value | Source |
+|---|---|---|
+| Reward | §3, `rfm_core` + basic terms; σ_p 0.25 m, σ_o 0.5 rad, M 10, s_ω 1.0, s_v 0.25, s_l 0.1, σ_v 0.25; r_cb and fusion off | §5, `baseline_math.BaselineRewardCfg` |
+| O1 | Ω-normalized weighted power and torque with resolved limits | B-D8 |
+| O3 | Non-timeout termination penalty, weight −150 (−3 per termination) | B-D9 |
+| PPO | §6 with init_noise_std 0.25, entropy_coef 0.0; actor and critic share the 95-d `policy` group | B-D10, B-D11, `agents/rsl_rl_ppo_cfg.py` |
+| Training | train-t1, 4096 envs, 3000 iterations | `diag-wp1-train-t1-3000-20261126T212025Z-aab6eeb6` |
+| Reference checkpoint | `logs/rsl_rl/train-t1/2026-11-26_21-20-31/model_2999.pt` (also `model_1000.pt` for 1000-iteration comparisons) | same run |
+
+**Negative results (keep):** σ_o = 1.0 (A) does not reduce d_θ: it stalls at about 1.25 rad in training vs 0.94 for the reference at 1000 iterations, and the T1 median d_θ is 1.36 vs 1.11 rad. entropy_coef = 0.005 (B, and C = A + B) diverges: std 0.26 → 1.15, the policies never learn to stand, and T1 survival is 0. Neither is a default.
+
+**Open item P-1, accuracy gap (WP1 target not met).** T1 protocol 2.1.0, steady-state means over successful fixed targets (verified at runtime; details in the results and diagnosis sections above):
+
+| Controller | Fixed survival | Steady d_p mean (median), m | Steady d_θ mean (median), rad | Targets meeting 5 cm and 0.1 rad |
+|---|---|---|---|---|
+| Policy `model_2999.pt`, 3 seeds | 0.913 ± 0.042 | 0.176 (0.117) | 1.058 (0.846) | 0/137 |
+| Oracle (sampled joints commanded), seed 1101 | 48/50 | 0.093 (0.077) | 0.137 (0.139) | 7/48 |
+| DLS-IK, 3 seeds | 0.787 ± 0.031 | 0.157 (0.111) | 0.453 (0.191) | 5/118 |
+
+Circle family for the policy: survival 0.800, tracking 0.128 m / 0.791 rad. The gap is about 3× in position and 10× in orientation. The oracle shows that even exact joint commands miss the target by gravity sag at arm kp 100 (O-2).
+
+**Later candidates (not scheduled; each needs a researcher decision):**
+- RFM cumulative penalty r_cb (`use_cumulative_penalty`): needs a precise definition (error measure, clip, κ, reset rule at goal segments) and e_cb as a critic-only input, so it requires an asymmetric critic.
+- Goal-quaternion sign canonicalization and the axis-angle flip at π (O-1): changes observation values, so it needs an observation-version change and retraining.
+- Arm PD stiffness against the real Z1 controller gains (O-2): to be checked before WP5.
