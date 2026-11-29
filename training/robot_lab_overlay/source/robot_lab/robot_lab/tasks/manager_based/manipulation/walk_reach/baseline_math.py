@@ -47,11 +47,10 @@ def twist_swing(quaternion, goal_quaternion):
     gw, gv = g[..., :1], -g[..., 1:]                       # conj(g) * q
     qw, qv = q[..., :1], q[..., 1:]
     w = (gw * qw - (gv * qv).sum(dim=-1, keepdim=True)).squeeze(-1)
-    x = (gw * qv + qw * gv + torch.cross(gv, qv, dim=-1))[..., 0]
-    sign = torch.where(w < 0, -1.0, 1.0).to(w.dtype)
-    w, x = w * sign, x * sign
-    twist = 2 * torch.atan2(x.abs(), w)
-    swing = 2 * torch.acos(torch.sqrt(w.square() + x.square()).clamp(0, 1))
+    v = gw * qv + qw * gv + torch.cross(gv, qv, dim=-1)
+    w, x = w * torch.where(w < 0, -1.0, 1.0).to(w.dtype), v[..., 0].abs()
+    twist = 2 * torch.atan2(x, w)
+    swing = 2 * torch.atan2(v[..., 1:].norm(dim=-1), torch.sqrt(w.square() + x.square()))   # atan2: no acos cancellation
     return twist.to(quaternion.dtype), swing.to(quaternion.dtype)
 
 
