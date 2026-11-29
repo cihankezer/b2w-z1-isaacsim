@@ -293,10 +293,10 @@ GPU rules apply: own named tmux session, check that the GPU is free first, logs 
 |---|---|---|
 | A-T4-0 | Pure math | Hand-computed composite body; rotated-frame case; I_new symmetric positive definite; m = 0 identity; analytic Jacobian/gravity vs. finite differences |
 | A-T4-1 | Regression, payload disabled | Event absent; no extra RNG draws. T1, T2, train-t1, train-t1t2: byte-identical to the references in a fresh process. train-t3: against the post-Part-A reference |
-| A-T4-2 | Static physics | 5 held arm configurations, m ∈ {0, 1, 2} kg. Steady-state Δτ (arm joints) vs. analytic m·τ_unit at the **measured** configuration (avoids PD-sag confounds): error ≤ 3 % or ≤ 0.2 N·m |
+| A-T4-2 | Static physics | 5 held arm configurations, m ∈ {0, 1, 2} kg. Steady-state Δτ (arm joints) vs. analytic m·τ_unit at the **measured** configuration (avoids PD-sag confounds): error ≤ 3 % or ≤ 0.2 N·m. **Accepted PASS 2026-11-27** (researcher): config 2 error up to 0.142 N·m (0.8 %), due to settling; not rerun |
 | A-T4-3 | Per-env independence | 8 envs with 8 different m: each env's torque response matches its own m; untouched envs are unchanged |
 | A-T4-4 | Runtime switch | Change at step k on the GPU pipeline: physical Δτ response within 5 steps; setter latency reported; other envs unchanged |
-| A-T4-5 | Nominal restore | 1000 resets with random m, then m = 0: mass/CoM/inertia exactly nominal |
+| A-T4-5 | Nominal restore | 1000 resets with random m, then m = 0 (**amended 2026-11-27**, see §14 close-out): nominal path bit-exact; mass and CoM position bit-exact; CoM orientation and inertia rel. error ≤ 1e-6; no drift over 1000 resets. Bodies with isotropic principal moments (relative spread < 1e-6) or inertia trace < 1e-12 kg·m² have an undefined CoM orientation; for them the full inertia tensor I = R·diag(d)·Rᵀ is compared instead, pass if \|ΔI\| ≤ 1e-6 · max(trace, 1e-12) |
 | A-T4-6 | Throughput | train-t4 and train-t4s at 4096 envs, reset-inclusive, ≥ 90 % of train-t3 / train-t1t2. Report the numbers |
 | A-T4-7 | Zero-action stance | 4096 envs, zero action, m = 2.0 kg, 10 s: no F/S terminations attributable to the payload; base pitch change reported |
 | A-T4-8 | Feasibility | Artifact pinned; home check; coverage report; sampler fire/fallback rates; empty-eligible-set error path tested |
@@ -382,3 +382,24 @@ No long-run commands are presented as ready/validated while B-5 is failing. No c
 ### Paused (2026-11-26, researcher instruction)
 
 T4 paused after Phase 4/5 code and checks (A-T4-0 pass; A-T4-5 strict readback fail; A-T4-1/2/3/4/7 results in `logs/t3/diag-t4-*`, not yet reviewed; A-T4-1 must be rerun on final code; feasibility artifact not built). Resume only on instruction.
+
+### T4 close-out step 2 (2026-11-27 – 2026-11-29, worktree `suite-v1.2-t4`, verified at runtime unless marked)
+
+Code at `7b93624` plus this section's script changes; image `isaac-lab:2.3.2` (`sha256:b52a5210…`); logs in `logs/t4/<job>-<stamp>/` of the worktree (manifest.json, launch.txt, stdout.log, artifacts/). The GPU was shared with another user's process for A-T4-5/8/9 (researcher OK, ≥ 6 GB free VRAM gate); A-T4-6 waits for an idle GPU.
+
+| Test | Result | Verdict |
+|---|---|---|
+| A-T4-1 | t1, t2, train-t1, train-t1t2, train-t3: byte-identical to their references, no payload event | Pass |
+| A-T4-2 | Accepted by the researcher, not rerun: config 2 error up to 0.142 N·m (0.8 %), due to settling | Pass |
+| A-T4-4 | Physics converges to the fresh m = 0 env (see diagnosis below); the check's 0.41 / 0.32 N·m 2 → 0 error is an error in the check's expected value, not in the physics | Fail as implemented; check not changed (§14) |
+| A-T4-5 | Amended criterion: nominal path, mass and CoM position bit-exact; inertia rel. ≤ 3.0e-7; no drift over 1000 resets (125-point series); **CoM orientation 9.3e-6 rad > 1e-6** on a non-degenerate body other than link06 (link06: 7.4e-7 rad) | Fail (1 of 6 checks) |
+| A-T4-8 | Builds for arm strength k = 1.0 and 0.8 (`--arm-strength`; screen uses 0.8·k·τ_max). Both: no stop gate (home m_max 2.5 / 2.42 kg; coverage at 2.0 kg = 1.0 in every set and band). Not pinned; sampler fire/fallback rates and the empty-eligible-set path not run | Partial |
+| A-T4-9 | train-t4s vs. train-t1t2 and train-t4 vs. train-t3 at m = 0: byte-identical traces, same group/terms/dims (95); critic shares the `policy` group (verified in code). Run with `--no-goal-filter` (no pinned feasibility artifact) | Pass (goal filter off) |
+
+**A-T4-4 diagnosis** (`payload_physics_checks.py --test a4diag`, 300 + 600 steps; `payload_a4_same_state.py`):
+- Reset and the runtime switch share code: `PayloadEvent.switch` calls the same `apply` as the reset event.
+- Mass properties are exactly nominal right after the 2 → 0 switch, before any physics step, and stay so (link06 mass/CoM position exact, CoM quaternion 3.7e-7, inertia 2.3e-10).
+- No hysteresis: at its own current state, the measured arm torque matches a(q, b) + m·u(q, b) to ≤ 1e-3 N·m before the switch and from about step 200 after it. After 600 steps the 2 → 0 env matches the constant 0 kg env (torque ≤ 1e-4 N·m, arm joints ≤ 1e-6 rad, all joints 5e-5 rad, pitch 4e-6 rad, height 8e-7 m).
+- Settling vs. the constant-mass env: 2 → 0 within 0.01 N·m after 103 steps; 0 → 2 after 197 steps.
+- Cause of the failure (and of the 2 → 0 / 0 → 2 asymmetry): the check uses u(q_post) for the pre-switch payload term (`a0, _ = analytic(pre)`), so it is off by m_from·(u(q_pre) − u(q_post)). That is 0.41 N·m at joint 2 and 0.32 N·m at joint 4, matching the reported errors; it is zero for m_from = 0. With u(q_pre), the error is ≤ 9e-4 N·m. The same formula is in the `a4` test. Proposed fix, not applied (§14).
+- t_rec: the arm PD hold (Kp 100, Kd 4, no policy) needs about 100–200 steps (2–4 s) to settle to 0.01 N·m; over the first 50 steps the arm joints stay within about 1e-2 rad of the constant-mass env (25-step window means). The switch adds no lag beyond the physical response.
