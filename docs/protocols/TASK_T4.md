@@ -287,7 +287,7 @@ Held-out conditions for WP2/WP4 are an open question (Q3). Note that **an interi
 
 ## 11. Acceptance tests
 
-GPU rules apply: own named tmux session, check that the GPU is free first, logs in `logs/t4/<job>/`, never touch other users' sessions.
+GPU rules apply: own named tmux session, check that the GPU is free first, logs in `logs/t4/<job>/` (worktree; moved to `repos/robot_lab/logs/t4/` on 2026-11-29), never touch other users' sessions.
 
 | ID | Test | Pass criterion |
 |---|---|---|
@@ -386,7 +386,7 @@ T4 paused after Phase 4/5 code and checks (A-T4-0 pass; A-T4-5 strict readback f
 
 ### T4 close-out step 2 (2026-11-27 – 2026-11-29, worktree `suite-v1.2-t4`, verified at runtime unless marked)
 
-Code at `7b93624` plus this section's script changes; image `isaac-lab:2.3.2` (`sha256:b52a5210…`); logs in `logs/t4/<job>-<stamp>/` of the worktree (manifest.json, launch.txt, stdout.log, artifacts/). The GPU was shared with another user's process for A-T4-5/8/9 (researcher OK, ≥ 6 GB free VRAM gate); A-T4-6 is deferred.
+Code at `7b93624` plus this section's script changes; image `isaac-lab:2.3.2` (`sha256:b52a5210…`); logs in `repos/robot_lab/logs/t4/<job>-<stamp>/` (moved there from the worktree's `logs/t4/` on 2026-11-29; untracked worktree tooling in `t4/_wt-tooling/`) (manifest.json, launch.txt, stdout.log, artifacts/). The GPU was shared with another user's process for A-T4-5/8/9 (researcher OK, ≥ 6 GB free VRAM gate); A-T4-6 is deferred.
 
 | Test | Result | Verdict |
 |---|---|---|

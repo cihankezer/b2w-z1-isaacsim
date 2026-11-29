@@ -164,7 +164,7 @@
    "digest_sha256": "44fde1323029e6197d91244ff3a095aaef581a3a7c4c231587f6f81dbc1c34a6",
    "arm_strength": 1.0,
    "source_runtime_commit": "7b93624 + --arm-strength (e62dfb2)",
-   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from worktree logs/t4 to the shared t3 root (hash unchanged)"
+   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from the worktree's logs/t4 to the shared t3 root (hash unchanged); original build run now in repos/robot_lab/logs/t4/"
   },
   "payload_feasibility_k0.8": {
    "path_from_repo_root": "repos/robot_lab/logs/t3/t4-a8-k0.8-20261129T132845Z-ff6cb64b/artifacts/payload_feasibility.npz",
@@ -173,7 +173,7 @@
    "digest_sha256": "8fbe638d6a44c1e37c06c46964f0febe62b960b6039cc4d9e4260a8402c60a23",
    "arm_strength": 0.8,
    "source_runtime_commit": "7b93624 + --arm-strength (e62dfb2)",
-   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from worktree logs/t4 to the shared t3 root (hash unchanged)"
+   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from the worktree's logs/t4 to the shared t3 root (hash unchanged); original build run now in repos/robot_lab/logs/t4/"
   }
  },
  "clearance_investigation_20261126": {
