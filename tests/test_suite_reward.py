@@ -103,13 +103,15 @@ def test_twist_swing_split_about_tool_axis():
     goal = torch.nn.functional.normalize(torch.randn(64, 4, generator=gen, dtype=D), dim=1)
     g = Rotation.from_quat(goal[:, [1, 2, 3, 0]].numpy())
     angles = torch.linspace(0.0, 3.1, 64, dtype=D).numpy()
+    # twist (atan2) 1e-9; swing = 2 acos(.) near 1 has a float64 floor of 2 sqrt(2 eps) ~ 3e-8 rad at zero swing
+    tol = (1e-9, 1e-7)
     for axis, which in (([1, 0, 0], 0), ([0, 1, 0], 1)):
         q = (g * Rotation.from_rotvec(angles[:, None] * [axis])).as_quat()[:, [3, 0, 1, 2]]
         for sign in (1, -1):
             twist, swing = R.twist_swing(torch.tensor(sign * q), goal)
             split = (twist, swing)
-            assert split[which].numpy() == pytest.approx(angles, abs=1e-9)
-            assert split[1 - which].numpy() == pytest.approx(0, abs=1e-9)
+            assert split[which].numpy() == pytest.approx(angles, abs=tol[which])
+            assert split[1 - which].numpy() == pytest.approx(0, abs=tol[1 - which])
     q = (g * Rotation.from_rotvec([[0.0, 0.4, 0.0]]) * Rotation.from_rotvec([[0.7, 0.0, 0.0]])).as_quat()[:, [3, 0, 1, 2]]
     twist, swing = R.twist_swing(torch.tensor(q), goal)
     assert twist.numpy() == pytest.approx(0.7, abs=1e-9) and swing.numpy() == pytest.approx(0.4, abs=1e-9)

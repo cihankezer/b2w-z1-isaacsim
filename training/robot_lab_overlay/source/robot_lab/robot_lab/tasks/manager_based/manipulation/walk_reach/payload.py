@@ -24,13 +24,13 @@ FEASIBLE_FRACTION = 0.8      # |tau| <= 0.8 tau_max
 M_CAP_KG = 2.5               # m_max is searched in [0, 2.5]
 MASS_BINS_KG = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5)
 # Pinned feasibility artifacts by arm strength k (screen |tau| <= 0.8 k tau_max), built by
-# evaluation/build_payload_feasibility.py (A-T4-8, 2026-11-29). Paths relative to the repository root; binaries
+# evaluation/build_payload_feasibility.py (A-T4-8, 2026-11-29), copied to the shared t3 root at merge. Paths relative to the repository root; binaries
 # outside git, hashes also in data/artifacts_manifest.json (payload_feasibility_k1.0 / _k0.8).
 FEASIBILITY = {
-    1.0: dict(file="logs/t4/a8-k1.0-20261129T132733Z-4d196d09/artifacts/payload_feasibility.npz",
+    1.0: dict(file="repos/robot_lab/logs/t3/t4-a8-k1.0-20261129T132733Z-4d196d09/artifacts/payload_feasibility.npz",
               sha256="7edfe1e014e395892c99595df447038ee5c6f299ee0af00d8a84fa6133d1adda",
               arrays_sha256="44fde1323029e6197d91244ff3a095aaef581a3a7c4c231587f6f81dbc1c34a6"),
-    0.8: dict(file="logs/t4/a8-k0.8-20261129T132845Z-ff6cb64b/artifacts/payload_feasibility.npz",
+    0.8: dict(file="repos/robot_lab/logs/t3/t4-a8-k0.8-20261129T132845Z-ff6cb64b/artifacts/payload_feasibility.npz",
               sha256="a1c964e27578ae59506d0e49d72dbb284dd9f3a1f4ddd0c65370f9989f8fb8a9",
               arrays_sha256="8fbe638d6a44c1e37c06c46964f0febe62b960b6039cc4d9e4260a8402c60a23"),
 }

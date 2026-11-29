@@ -158,22 +158,22 @@
    "num_envs": 8
   },
   "payload_feasibility_k1.0": {
-   "path_from_repo_root": "logs/t4/a8-k1.0-20261129T132733Z-4d196d09/artifacts/payload_feasibility.npz",
+   "path_from_repo_root": "repos/robot_lab/logs/t3/t4-a8-k1.0-20261129T132733Z-4d196d09/artifacts/payload_feasibility.npz",
    "size_bytes": 17952,
    "file_sha256": "7edfe1e014e395892c99595df447038ee5c6f299ee0af00d8a84fa6133d1adda",
    "digest_sha256": "44fde1323029e6197d91244ff3a095aaef581a3a7c4c231587f6f81dbc1c34a6",
    "arm_strength": 1.0,
    "source_runtime_commit": "7b93624 + --arm-strength (e62dfb2)",
-   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); not under the t3 root: worktree logs/t4 (main-tree logs not written)"
+   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from worktree logs/t4 to the shared t3 root (hash unchanged)"
   },
   "payload_feasibility_k0.8": {
-   "path_from_repo_root": "logs/t4/a8-k0.8-20261129T132845Z-ff6cb64b/artifacts/payload_feasibility.npz",
+   "path_from_repo_root": "repos/robot_lab/logs/t3/t4-a8-k0.8-20261129T132845Z-ff6cb64b/artifacts/payload_feasibility.npz",
    "size_bytes": 39098,
    "file_sha256": "a1c964e27578ae59506d0e49d72dbb284dd9f3a1f4ddd0c65370f9989f8fb8a9",
    "digest_sha256": "8fbe638d6a44c1e37c06c46964f0febe62b960b6039cc4d9e4260a8402c60a23",
    "arm_strength": 0.8,
    "source_runtime_commit": "7b93624 + --arm-strength (e62dfb2)",
-   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); not under the t3 root: worktree logs/t4 (main-tree logs not written)"
+   "status": "A-T4-8 built 2026-11-29: no stop gate (TASK_T4.md §14 close-out step 2); copied 2026-11-29 at merge from worktree logs/t4 to the shared t3 root (hash unchanged)"
   }
  },
  "clearance_investigation_20261126": {
