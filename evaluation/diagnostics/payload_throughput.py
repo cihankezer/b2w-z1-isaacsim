@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--warmup", type=int, default=20)
     parser.add_argument("--no-goal-filter", action="store_true",
                         help="T4 presets: disable the §6 payload goal filter (no pinned feasibility artifact yet)")
+    parser.add_argument("--arm-strength", type=float, default=None,
+                        help="T4 presets: pinned feasibility artifact to use (payload.feasibility_arm_strength)")
     parser.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(parser)
@@ -41,8 +43,11 @@ def main():
         payload = getattr(cfg, "payload", None)
         if args.no_goal_filter and payload is not None:
             payload.filter_goals = False
+        if args.arm_strength is not None and payload is not None:
+            payload.feasibility_arm_strength = args.arm_strength
         result["payload_enabled"] = bool(payload is not None and payload.enabled)
         result["goal_filter"] = bool(result["payload_enabled"] and payload.filter_goals)
+        result["feasibility_arm_strength"] = payload.feasibility_arm_strength if result["goal_filter"] else None
         env = gym.make(f"RobotLab-Isaac-Suite-Train-{IDS[args.preset]}-Unitree-B2W-Z1-v0", cfg=cfg).unwrapped
         env.reset(seed=17)
         gen = torch.Generator(device=env.device).manual_seed(1781)

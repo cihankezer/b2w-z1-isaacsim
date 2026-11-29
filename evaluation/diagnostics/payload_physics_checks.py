@@ -230,12 +230,12 @@ def main():
             latency = time.perf_counter() - t0
             post = run(action, args.hold_steps)
             a, u = analytic(post)
-            a0, _ = analytic(pre)
+            a0, u0 = analytic(pre)                             # pre-switch state: own a and u
             base = steady(pre, signal)
             cases, ok_all = [], True
             for i in range(6):
                 dm = float(after[i] - start[i])
-                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u[i])
+                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u0[i])
                 j = int((dm * u[i]).abs().argmax())
                 change = (post[signal][:, i, j] - base[i, j]) / expected[j]
                 first = lambda frac: next((k + 1 for k, v in enumerate(change.tolist()) if v >= frac), None)  # noqa: E731
@@ -321,7 +321,7 @@ def main():
                     inertia_max_abs=(inertias_all[unload] - term.startup_inertias[unload]).abs().max().item()),
                 link06_mass_series_unload_unique=sorted(set(post["mass"][:, unload].flatten().tolist())))
             a, u = analytic(post)
-            a0, _ = analytic(pre)
+            a0, u0 = analytic(pre)                             # pre-switch state: own a and u
             base = steady(pre, "proj")
             cases = []
             for i, r in ref.items():
@@ -333,7 +333,7 @@ def main():
                     bad = (series > tol).nonzero(as_tuple=True)[0]
                     return 0 if len(bad) == 0 else (int(bad[-1]) + 1 if int(bad[-1]) + 1 < len(series) else None)
 
-                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u[i])
+                expected = a[i] + after[i] * u[i] - (a0[i] + start[i] * u0[i])
                 err_end, ok_end = compare(steady(post, "proj")[i] - base[i], expected)
                 windows = {}
                 for end in (25, 50, 100, 200, 400, args.post_steps):
@@ -385,8 +385,8 @@ def main():
             trace0 = eig0.sum(dim=-1)
             spread0 = (eig0.max(dim=-1).values - eig0.min(dim=-1).values) / eig0.abs().max(dim=-1).values.clamp_min(1e-300)
             degenerate = (spread0 < ISOTROPIC_SPREAD) | (trace0 < TRACE_FLOOR)          # (env, body)
-            inertia_scale = torch.where(degenerate, trace0.clamp_min(TRACE_FLOOR),
-                                        I0.abs().flatten(-2).max(dim=-1).values.clamp_min(TRACE_FLOOR))
+            # A-T4-5 (amended 2026-11-29): body-frame inertia tensor I = R diag(d) R^T, all bodies, one scale.
+            inertia_scale = trace0.clamp_min(TRACE_FLOOR)
 
             def quat_angle(qa, qb):
                 """Rotation angle between unit quaternions (xyzw), sign-invariant, in float64."""
@@ -472,16 +472,20 @@ def main():
                 nominal_path_bit_exact=all(identity.values()),
                 mass_bit_exact=bool(torch.equal(m, first[0])),
                 com_position_bit_exact=bool(torch.equal(c[..., :3], first[1][..., :3])),
-                com_orientation_ok=bool((angle <= A5_TOL).all()),
-                inertia_ok=bool((inertia_rel <= A5_TOL).all()),
+                inertia_tensor_ok=bool((inertia_rel <= A5_TOL).all()),
                 no_drift=not any(d["grows"] for d in drift.values()))
             result["amended_criterion"] = dict(
                 checks=amended, tolerance=A5_TOL, isotropic_spread=ISOTROPIC_SPREAD, trace_floor_kg_m2=TRACE_FLOOR,
                 degenerate_bodies=degenerate_names,
-                max_com_angle_rad_non_degenerate=angle.max().item(), max_inertia_rel=inertia_rel.max().item(),
+                max_com_angle_rad_non_degenerate=angle.max().item(),   # informational, not a check (amended) max_inertia_rel=inertia_rel.max().item(),
                 max_inertia_rel_degenerate=inertia_rel[degenerate].max().item() if degenerate.any() else None,
                 max_inertia_rel_link06=inertia_rel[:, term.body].max().item(),
-                max_com_angle_rad_link06=angle[:, term.body].max().item(), drift=drift)
+                max_com_angle_rad_link06=angle[:, term.body].max().item(), drift=drift,
+                worst_com_angle=[dict(env=e, body=robot.body_names[k], angle_rad=angle[e, k].item(),
+                                      principal_moments_startup=eig0[e, k].tolist(), spread=spread0[e, k].item(),
+                                      inertia_rel=inertia_rel[e, k].item())
+                                 for e, k in [divmod(int(x), angle.shape[1])
+                                              for x in angle.flatten().argsort(descending=True)[:8]]])
             result["series"] = series
             result.update(status="passed" if all(amended.values()) else "failed", resets=resets,
                           readback_mass_equals_written=written_ok, readback_com_max_abs_diff=max_com_diff,

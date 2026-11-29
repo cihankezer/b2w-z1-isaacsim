@@ -126,7 +126,7 @@ class PayloadEventsCfg(TrainingEventsCfg):
 
 @configclass
 class TrainT4SEnvCfg(TrainT1T2EnvCfg):
-    payload = PayloadCfg(enabled=True)
+    payload = PayloadCfg(enabled=True, feasibility_arm_strength=0.8)   # training: k = 0.8 screen; nominal eval 1.0
     events = PayloadEventsCfg()
     recorders = PayloadRecordersCfg()
 
@@ -137,7 +137,7 @@ class TrainT4SEnvCfg(TrainT1T2EnvCfg):
 
 @configclass
 class TrainT4EnvCfg(TrainT3EnvCfg):
-    payload = PayloadCfg(enabled=True)
+    payload = PayloadCfg(enabled=True, feasibility_arm_strength=0.8)   # training: k = 0.8 screen; nominal eval 1.0
     events = PayloadEventsCfg()
     recorders = PayloadRecordersCfg()
 
