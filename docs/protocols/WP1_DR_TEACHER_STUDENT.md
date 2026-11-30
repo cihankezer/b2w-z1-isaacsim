@@ -1,7 +1,7 @@
 # WP1 Steps 2–3 — Domain-Randomized Teacher and Proprioceptive Student
 
 Target path in repo: `docs/protocols/WP1_DR_TEACHER_STUDENT.md`
-Version: **v0.3 (decisions §11 approved, body updated to match; nothing implemented)**. Date: 2026-11-27; v0.2 and v0.3 2026-11-29. Open source items checked 2026-11-29 (§6.2).
+Version: **v0.4 (decisions §11 approved, body updated to match, stop gates §8 approved; nothing implemented)**. Date: 2026-11-27; v0.2 and v0.3 2026-11-29; v0.4 2026-11-30. Open source items checked 2026-11-29 (§6.2).
 Labels: **verified in code**, **verified at runtime**, **inferred**, **proposal (needs approval)**.
 
 ## 1. Purpose and scope
@@ -143,15 +143,34 @@ New presets. Code defaults and all existing presets are unchanged. `train-t4s` /
 - Experiment names equal preset names. Outputs go to new log directories, so v0.9 checkpoints are never overwritten.
 - **T4 as an evaluation task.** `t4_eval_set_v1` (TASK_T4.md §8: payload cells P0–P3 matched schedules, P4-OOD/P0′, switch cells) is run on the T3 eval env with `payload.fixed`, all other DR at nominal. Policies evaluated: student (deployable result), teacher with true privileged values (upper bound), nominal baseline v0.9 (reference without DR). Checkpoint inference for these evaluators is still to be written (TASK_T4.md §8.1).
 
-## 8. Iteration budgets (approved 7000 / 4000, §11 decision 7; stop gates open)
+## 8. Iteration budgets and stop gates (approved, §11 decisions 7 and 7a)
 
 | Phase | LimX | This protocol | Expected wall time (inferred) |
 |---|---|---|---|
-| Smoke (teacher, student) | – | 200 iterations each, B-5-style gates (gates open) | ≈ 5 min each |
-| Teacher | 7000 × 24 steps | 7000 (approved); report every 50; stop gate at 3000 to check the plateau (proposal, open) | ≈ 2.5–3 h (v0.9 train-t1 ran 3000 iterations in 3670 s at ≈ 80 k steps/s; DR, payload and train-t3 cost more, measured 71 k steps/s for train-t3 in B-5) |
+| Smoke (teacher, student) | – | 200 iterations each, gates below | ≈ 5 min each |
+| Teacher | 7000 × 24 steps | 7000 (approved); report every 50; gates at 1500 and 3000 below | ≈ 2.5–3 h (v0.9 train-t1 ran 3000 iterations in 3670 s at ≈ 80 k steps/s; DR, payload and train-t3 cost more, measured 71 k steps/s for train-t3 in B-5) |
 | Student | 4000 | 4000 (approved) | ≈ 1.5–2 h |
 
-## 9. Acceptance tests (proposal unless marked approved; TS-A2 threshold open)
+**Stop gates (approved 2026-11-30).** Every gate is evaluated in its own process on a saved checkpoint (save interval 100). A failed gate means stop and report; no tuning without a researcher decision.
+
+| Phase | When | Gate | On fail | On pass |
+|---|---|---|---|---|
+| Smoke, teacher and student | iteration 200 | No NaN/Inf; action std < 1.0; episode length increasing; record total and collection steps/s (replaces the deferred A-T4-6 for planning, TASK_T4.md §11) | stop and report | full run |
+| Teacher | iteration 1500 | **Nominal check:** DR and payload off (privileged group at nominal values, §4); T1 evaluation survival ≥ 0.85 and position error ≤ 0.20 m | stop and report | continue |
+| Teacher | iteration 3000 | **Plateau check** of tracking, plus **linear probe of z** for payload mass and for friction on held-out DR rollouts: R² ≥ 0.5 for each | probe fails: stop and report | probe passes and tracking has plateaued: early stop allowed, go to the student; probe passes, no plateau: continue to 7000 |
+| Student | iteration 1000 | Estimator loss L_est decreasing; R²(ẑ vs z) ≥ 0.5 per DR-parameter probe | not specified (see note) | continue |
+| Student | final | On DR evaluation, survival and position error at most 20 % worse than the teacher's: survival_student ≥ 0.8 · survival_teacher and d_p,student ≤ 1.2 · d_p,teacher. This is the TS-A2 threshold | stop and report | student result |
+
+Measurement definitions (proposal, filled in for implementation; the gate values above are the approved part):
+- Action std: mean policy std over the 22 action dimensions, rsl_rl `Policy/mean_noise_std`, at every iteration 1–200 (the WP1 sweep's diverging runs B/C reached 1.15).
+- Episode length increasing: mean over iterations 181–200 > mean over 1–20 (B-5 windows).
+- T1 survival and position error: T1 protocol 2.1.0, seeds 1101–1103, fixed family; survival success rate and steady-state d_p mean over successful targets, each a mean over seeds (as for v0.9 in `BASELINE_REWARD_PPO.md` P-1: 0.913 and 0.176 m). Needs the teacher controller in `eval_t1.py` (§6.1).
+- Plateau: judged from the 50-iteration block means of step-weighted d_p and d_θ (`summarize_training.py`); no numeric threshold set.
+- Linear probes: least-squares linear map with intercept, fit on one set of held-out DR rollouts and scored (R²) on a disjoint set; target = the sampled DR parameter. "Per DR-parameter probe" for the student: the same probe from ẑ, for the parameters probed in the teacher (payload mass, friction); R²(ẑ vs z) per latent dimension is reported in addition.
+- Student fail action at iteration 1000 was not specified; default proposal: stop and report, as for the teacher gates.
+- DR evaluation for the student final gate: T1 protocol on the fixed-seed DR env of EV-A1, same seeds for teacher (true privileged values) and student.
+
+## 9. Acceptance tests (proposal unless marked approved)
 
 | ID | Test | Pass criterion |
 |---|---|---|
@@ -160,8 +179,8 @@ New presets. Code defaults and all existing presets are unchanged. `train-t4s` /
 | DR-A3 | Privileged values match the simulator | Privileged slices equal the read-back values (≤ 1e-6 after scaling); contact slice equals the sensor; TCP twist equals the finite difference of the TCP pose (≤ 1 % of RMS) |
 | DR-A4 | Regression with DR off | All DR switches off: train-t1/t1t2/t3 observations, actions, commands, terminations, rewards byte-identical to the frozen B-3 references; privileged group at nominal constants |
 | TS-A1 | Module tests | Shapes; non-zero gradients into E in the teacher, zero into E in the student, S gets only L_est gradients; save → load → identical actions; teacher → student warm start gives identical actions when ẑ := z |
-| TS-A2 | Student latent error | On held-out DR rollouts: R² of ẑ vs z per latent dim, and decoding error of each DR parameter from ẑ (linear probe). Threshold to be set after the first teacher (proposal) |
-| TS-A3 | Smoke gates | No NaN/Inf; episode length and step-weighted d_p improve over 200 iterations (B-5 criteria) |
+| TS-A2 | Student latent error and final performance (threshold approved 2026-11-30, §8) | On held-out DR rollouts: R² of ẑ vs z per latent dim, and decoding error of each DR parameter from ẑ (linear probe); reported. **Pass:** on DR evaluation, student survival ≥ 0.8 × teacher survival and student d_p ≤ 1.2 × teacher d_p (§8 student final gate) |
+| TS-A3 | Smoke gates (approved 2026-11-30, §8) | No NaN/Inf; action std < 1.0; episode length over iterations 181–200 > 1–20; steps/s recorded |
 | DR-A5 | Nominal presets untouched by the DR ground change (approved 2026-11-29) | The ground `friction_combine_mode = "multiply"` is applied in DR presets only. All nominal presets (train-t1/t1t2/t3, T1/T2/T3 eval) resolve to the unchanged ground and scene materials (`average`, μ 1.0) in `params/env.yaml`, and their observations, actions, commands, terminations and rewards are bit-identical to the frozen B-3 references |
 | DR-A2-μ | Runtime friction read-back (approved 2026-11-29; part of DR-A2) | In a DR preset: read back per shape the robot material friction and combine mode after the DR event (including the per-shape materials PhysX creates on `set_material_properties`, §6.2 item 2) and the ground combine mode; the effective μ equals the robot sample (ground `multiply`, μ 1.0). Physical check: slide test against μ |
 | TS-A4 | History layout unit test (approved 2026-11-29) | Flattened `proprio_history` equals the term-major layout of §6.2 item 4 (per term oldest → newest, terms in group order); after a reset all 10 slots equal the first post-reset frame; the evaluation controller's history buffer produces the same tensor on the same trajectory |
@@ -180,7 +199,7 @@ New presets. Code defaults and all existing presets are unchanged. `train-t4s` /
 | BASELINE §2, teacher–student "do not adopt, WP5 option" | – | **Reversed**: adopted in WP1 |
 | B-D2 rationale | r_cb needs e_cb in the critic, which would break the shared input | The asymmetric critic now exists; r_cb stays off (later candidate, needs its own decision) |
 
-## 11. Decisions (approved by the researcher; v0.2 2026-11-29, decisions 1, 2 and 8 revised in v0.3 2026-11-29)
+## 11. Decisions (approved by the researcher; v0.2 2026-11-29, decisions 1, 2 and 8 revised in v0.3 2026-11-29, 7a in v0.4 2026-11-30)
 
 | # | Decision | Status |
 |---|---|---|
@@ -192,4 +211,4 @@ New presets. Code defaults and all existing presets are unchanged. `train-t4s` /
 | 6 | **Teacher on train-t1 first.** `train-t4s` / `train-t4` become **evaluation-only** once the DR presets work | approved |
 | 7 | **Budgets:** teacher 7000 iterations, student 4000 | approved |
 | 8 | **Payload vs startup DR (v0.3; TASK_T4.md §12):** `PayloadEvent.apply()` reads the current mass/CoM/inertia from the view right before writing, changes only link06 (nominal link06 + payload composite) and writes the other bodies back as read. Test DR-A6 | approved (design requirement) |
-| 7a | Stop gates (§8) and the TS-A2 threshold | **open** |
+| 7a | **Stop gates (§8, v0.4 2026-11-30):** smoke at 200 (no NaN, action std < 1.0, episode length increasing, steps/s recorded, replaces deferred A-T4-6 for planning); teacher at 1500 (nominal check, T1 survival ≥ 0.85, position error ≤ 0.20 m) and at 3000 (plateau + linear probe of z for payload mass and friction, R² ≥ 0.5; early stop allowed if both pass); student at 1000 (L_est decreasing, probe R² ≥ 0.5) and final (≤ 20 % worse than the teacher on DR evaluation in survival and position error = TS-A2 threshold) | approved |
