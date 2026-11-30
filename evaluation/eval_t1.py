@@ -152,10 +152,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("smoke", "evaluate"), required=True)
     parser.add_argument("--out", type=Path, required=True, help="New persistent run directory; never overwritten")
-    parser.add_argument("--controller", choices=("oracle", "ik", "hold", "policy"), default="oracle",
-                        help="evaluate: oracle (validation/demo default), ik (scripted DLS-IK), hold or policy "
-                             "(learned checkpoint, --checkpoint); smoke always holds")
-    parser.add_argument("--checkpoint", type=Path, default=None, help="policy controller: RSL-RL model_*.pt")
+    parser.add_argument("--controller", choices=("oracle", "ik", "hold", "policy", "teacher", "student"), default="oracle",
+                        help="evaluate: oracle (validation/demo default), ik (scripted DLS-IK), hold, policy "
+                             "(learned checkpoint, --checkpoint), teacher / student (WP1 checkpoint: z from the "
+                             "nominal privileged vector, or z_hat from the proprioceptive history); smoke always holds")
+    parser.add_argument("--checkpoint", type=Path, default=None,
+                        help="policy / teacher / student controller: RSL-RL model_*.pt")
     parser.add_argument("--seeds", type=str, default="1101", help="evaluate: comma-separated target-sampling seeds")
     parser.add_argument("--num-envs", type=int, default=4, help="evaluate: parallel environments per batch")
     parser.add_argument("--fixed-count", type=int, default=None, help="evaluate: override the protocol count (flagged)")
@@ -169,8 +171,9 @@ def main():
         parser.error("--hold-seconds must be finite and positive")
     if args.mode != "smoke" and args.hold_seconds != 6.0:
         parser.error("--hold-seconds applies only to smoke mode")
-    if (args.controller == "policy") != (args.checkpoint is not None):
-        parser.error("--checkpoint is required by, and only valid with, --controller policy")
+    learned = args.controller in ("policy", "teacher", "student")
+    if learned != (args.checkpoint is not None):
+        parser.error("--checkpoint is required by, and only valid with, --controller policy / teacher / student")
     seeds = [int(x) for x in args.seeds.split(",")]
     if len(set(seeds)) != len(seeds) or args.num_envs < 1:
         parser.error("--seeds must be distinct; --num-envs >= 1")
@@ -243,6 +246,45 @@ def main():
             policy = runner.get_inference_policy(device=env.device)
             if env.observation_manager.group_obs_dim["policy"] != (95,):
                 raise ValueError(f"Expected the 95-dim suite observation, got {env.observation_manager.group_obs_dim}")
+        wp1 = None
+        if args.controller in ("teacher", "student"):
+            # WP1 (WP1_DR_TEACHER_STUDENT.md §6.1, §7): nominal T1 env, DR off. The teacher gets the §4 privileged
+            # vector at nominal DR values with the measured wheel forces / TCP twist; the student gets z_hat from its
+            # own 10-frame proprioceptive history (term-major, refilled at each episode start; TS-A4).
+            import hashlib
+            from tensordict import TensorDict
+            from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+            from robot_lab.tasks.manager_based.manipulation.walk_reach import dr as DR
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.agents.wp1_policies import load_policy
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.dr_runtime import measured_signals
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.env_cfg import PRESETS
+            terms = lambda group: [k for k, v in group.to_dict().items() if isinstance(v, dict) and "func" in v]  # noqa: E731
+            train_terms, eval_terms = terms(PRESETS["train-t1"]().observations.policy), terms(cfg.observations.policy)
+            if train_terms != eval_terms:
+                raise ValueError(f"T1 policy observation differs from train-t1: {eval_terms} vs {train_terms}")
+            if env.observation_manager.group_obs_dim["policy"] != (95,):
+                raise ValueError(f"Expected the 95-dim suite observation, got {env.observation_manager.group_obs_dim}")
+            module, kind, dims = load_policy(str(args.checkpoint), device=env.device)
+            if kind != args.controller:
+                raise ValueError(f"--controller {args.controller} but the checkpoint is a {kind}")
+            if dims["policy"] != 95 or dims["privileged"] != DR.PRIVILEGED_DIM or \
+                    dims.get("proprio_history", 10 * 72) != DR.HISTORY_LENGTH * sum(d for _, d in DR.PROPRIO_TERMS):
+                raise ValueError(f"Checkpoint dimensions {dims} do not match the WP1 groups")
+            wrapped = RslRlVecEnvWrapper(env)
+            contacts = env.scene["contacts"]
+            wheels = [contacts.body_names.index(n) for n in DR.WHEEL_BODIES]
+            link06 = robot.body_names.index("link06")
+            tcp_offset = torch.tensor(protocol.TCP_OFFSET_M, device=env.device).repeat(env.num_envs, 1)
+            history = DR.ProprioHistory(env.num_envs, env.device) if kind == "student" else None
+            wp1 = dict(kind=kind, dims=dims, privileged="nominal DR values (§4 DR off) + measured wheel forces / TCP twist")
+
+            def policy(obs):
+                p = obs["policy"]
+                groups = dict(policy=p, privileged=DR.nominal_privileged(
+                    *measured_signals(robot, contacts, wheels, link06, tcp_offset)))
+                if history is not None:          # episode (re)start: episode_length_buf == 0 after reset
+                    groups["proprio_history"] = history.push(p, env.episode_length_buf == 0)
+                return module.act_inference(TensorDict(groups, batch_size=[env.num_envs]))
         hashes = protocol.asset_hashes(robot.cfg.spawn.usd_path)
         versions = {}
         for name in ("isaacsim", "isaaclab", "robot-lab", "torch", "numpy", "scipy", "rsl-rl-lib"):
@@ -258,6 +300,7 @@ def main():
             num_envs=env.num_envs, physics_dt_s=env.physics_dt, control_dt_s=env.step_dt,
             checkpoint=None if args.checkpoint is None else dict(
                 path=str(args.checkpoint), sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest()),
+            wp1_policy=wp1,
             payload_mass_kg=0.0, image_id=os.environ["T1_IMAGE_ID"], gpu_uuid=os.environ["ISAAC_GPU_UUID"],
             image_tag=os.environ.get("T1_IMAGE_TAG"),
             gpu_name=torch.cuda.get_device_name(env.device) if str(env.device).startswith("cuda") else None,

@@ -10,6 +10,7 @@ PPOWithEstimator        PPO plus L_est = mean ||z_hat - sg[E(priv)]||^2 with its
                         rollout batch (same epochs x mini-batches); S never enters the PPO loss or its grad clipping.
                         Checkpoints carry both optimizer states (JointOptimizerState), so a student resume restores
                         the estimator's Adam state too.
+load_policy()           teacher / student module from a checkpoint for evaluation (eval_t1.py).
 register()              puts the classes into rsl_rl.runners.on_policy_runner's namespace, where OnPolicyRunner
                         resolves `class_name` with eval (rsl_rl files unmodified).
 Pure torch + rsl_rl; no simulator import.
@@ -152,6 +153,42 @@ class PPOWithEstimator(PPO):
         loss_dict = super().update()
         loss_dict["estimator"] = estimator
         return loss_dict
+
+
+def load_policy(path, device="cpu"):
+    """Teacher or student module from an RSL-RL checkpoint for inference -> (module in eval mode, kind, group dims).
+
+    Architecture from the state dict (MLP widths, normalizers, std parameter); activation ELU as in rsl_rl_wp1_cfg.
+    Raises ValueError for a checkpoint without the WP1 privileged encoder (e.g. a v0.9 baseline policy).
+    """
+    from tensordict import TensorDict
+    state = torch.load(path, map_location="cpu", weights_only=False)["model_state_dict"]
+    if "encoder.0.weight" not in state:
+        raise ValueError(f"{path} is not a WP1 teacher / student checkpoint (no privileged encoder)")
+    kind = "student" if "history_encoder.0.weight" in state else "teacher"
+
+    def widths(prefix):                                     # (in_features, [out_features of every Linear])
+        layers = sorted((int(k[len(prefix):].split(".")[0]), v.shape) for k, v in state.items()
+                        if k.startswith(prefix) and k.endswith(".weight"))
+        return layers[0][1][1], [shape[0] for _, shape in layers]
+
+    n_priv, enc = widths("encoder.")
+    n_actor_in, actor = widths("actor.")
+    _, critic = widths("critic.")
+    dims = {"policy": n_actor_in - enc[-1], "privileged": n_priv}
+    kwargs = dict(encoder_hidden_dims=enc[:-1], latent_dim=enc[-1], actor_hidden_dims=actor[:-1],
+                  critic_hidden_dims=critic[:-1], activation="elu",
+                  actor_obs_normalization=any(k.startswith("actor_obs_normalizer.") for k in state),
+                  critic_obs_normalization=any(k.startswith("critic_obs_normalizer.") for k in state),
+                  noise_std_type="log" if "log_std" in state else "scalar")
+    cls = ActorCriticPrivEncoder
+    if kind == "student":
+        dims["proprio_history"], hist = widths("history_encoder.")
+        kwargs["history_hidden_dims"], cls = hist[:-1], ActorCriticStudent
+    obs = TensorDict({k: torch.zeros(1, d) for k, d in dims.items()}, batch_size=[1])
+    module = cls(obs, {"policy": ["policy"], "critic": ["policy", "privileged"]}, actor[-1], **kwargs)
+    nn.Module.load_state_dict(module, state, strict=True)
+    return module.to(device).eval(), kind, dims
 
 
 def register():

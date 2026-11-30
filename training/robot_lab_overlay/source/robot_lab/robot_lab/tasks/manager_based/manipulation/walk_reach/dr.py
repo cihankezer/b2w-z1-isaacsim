@@ -155,3 +155,41 @@ def history_term_major(frames):
     terms = list(frames[0])
     return torch.cat([torch.stack([f[t] for f in frames], dim=1).reshape(frames[0][t].shape[0], -1) for t in terms],
                      dim=1)
+
+
+# §6 student history: the proprioceptive terms of the 95-dim policy observation (obs_95[0:72], this order)
+PROPRIO_TERMS = (("joint_pos", N_ACTION), ("joint_vel", N_ACTION), ("base_ang_vel", 3), ("projected_gravity", 3),
+                 ("previous_action", N_ACTION))
+HISTORY_LENGTH = 10
+
+
+def nominal_privileged(wheel_forces_b, tcp_lin_b, tcp_ang_b):
+    """§4 privileged group with DR off (evaluation on the nominal env): payload 0 kg, friction 1, mass / link /
+    strength scales 1, CoM offset 0, latency 0; wheel forces and TCP twist are the measured ones."""
+    n, kw = tcp_lin_b.shape[0], dict(dtype=tcp_lin_b.dtype, device=tcp_lin_b.device)
+    one, zero = torch.ones(n, **kw), torch.zeros(n, **kw)
+    return privileged(zero, one, one, torch.zeros(n, 3, **kw), torch.ones(n, N_LINKS, **kw),
+                      torch.ones(n, N_ACTION, **kw), torch.zeros(n, dtype=torch.long, device=kw["device"]),
+                      wheel_forces_b, tcp_lin_b, tcp_ang_b)
+
+
+class ProprioHistory:
+    """Evaluation-side `proprio_history` group from the 95-dim policy observation: the same tensor as Isaac Lab's
+    per-term CircularBuffer (HISTORY_LENGTH frames, oldest first, flattened per term, terms concatenated); an env
+    whose `reset` flag is set has all its frames filled with the current one, as CircularBuffer does after reset."""
+
+    def __init__(self, n, device="cpu"):
+        self.frames = torch.zeros(n, HISTORY_LENGTH, sum(d for _, d in PROPRIO_TERMS), device=device)
+        self.fresh = torch.ones(n, dtype=torch.bool, device=device)
+
+    def push(self, obs95, reset):
+        current = obs95[:, :self.frames.shape[-1]]
+        fill = reset.to(self.fresh.device) | self.fresh
+        self.frames = torch.where(fill[:, None, None], current[:, None].expand_as(self.frames),
+                                  torch.cat([self.frames[:, 1:], current[:, None]], dim=1))
+        self.fresh[:] = False
+        n, parts, i = self.frames.shape[0], [], 0
+        for _, d in PROPRIO_TERMS:
+            parts.append(self.frames[:, :, i:i + d].reshape(n, -1))
+            i += d
+        return torch.cat(parts, dim=1)

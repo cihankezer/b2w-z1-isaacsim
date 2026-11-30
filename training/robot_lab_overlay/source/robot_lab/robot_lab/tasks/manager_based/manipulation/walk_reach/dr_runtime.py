@@ -6,7 +6,7 @@ MotorStrengthEvent    reset event: PD stiffness, damping and effort limit scaled
                       max forces are written directly; robot.data.joint_effort_limits stays nominal, because the
                       reward (B-D8) and the payload feasibility check read it (§3: reward unchanged).
 DelayedStandingAction StandingAction with per-env latency k substeps (sampled at reset).
-PrivilegedObs         §4 privileged group (73 dims).
+PrivilegedObs         §4 privileged group (73 dims); measured_signals: its measured slices (also used by eval_t1.py).
 All sampling uses own CPU generators seeded from env.cfg.dr.seed; the global torch RNG is never used.
 """
 
@@ -135,6 +135,17 @@ class DelayedStandingActionCfg(StandingActionCfg):
     class_type: type = DelayedStandingAction
 
 
+def measured_signals(robot, contacts, wheels, link06, tcp_offset):
+    """§4 measured slices in the base frame: wheel contact forces (N, 4, 3), TCP linear and angular velocity (N, 3)."""
+    d = robot.data
+    q_root = d.root_quat_w
+    forces = contacts.data.net_forces_w[:, wheels]
+    forces_b = quat_apply_inverse(q_root[:, None].expand(-1, len(wheels), -1), forces)
+    w = d.body_link_ang_vel_w[:, link06]
+    v = d.body_link_lin_vel_w[:, link06] + torch.cross(w, quat_apply(d.body_quat_w[:, link06], tcp_offset), dim=1)
+    return forces_b, quat_apply_inverse(q_root, v), quat_apply_inverse(q_root, w)
+
+
 class PrivilegedObs(ManagerTermBase):
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
@@ -145,18 +156,11 @@ class PrivilegedObs(ManagerTermBase):
         self.offset = torch.tensor(TCP_OFFSET_M, device=env.device).repeat(env.num_envs, 1)
 
     def __call__(self, env):
-        d = self.robot.data
         startup = dr_term(env, "dr_startup").samples
-        q_root = d.root_quat_w
-        forces = self.sensor.data.net_forces_w[:, self.wheels]
-        forces_b = quat_apply_inverse(q_root[:, None].expand(-1, len(self.wheels), -1), forces)
-        w = d.body_link_ang_vel_w[:, self.link06]
-        v = d.body_link_lin_vel_w[:, self.link06] + torch.cross(w, quat_apply(d.body_quat_w[:, self.link06],
-                                                                               self.offset), dim=1)
         return DR.privileged(payload_term(env).mass, startup["friction"], startup["base_mass_scale"],
                              startup["base_com_offset"], startup["link_mass_scales"], dr_term(env, "dr_strength").k,
-                             env.action_manager.get_term("joints").latency, forces_b,
-                             quat_apply_inverse(q_root, v), quat_apply_inverse(q_root, w))
+                             env.action_manager.get_term("joints").latency,
+                             *measured_signals(self.robot, self.sensor, self.wheels, self.link06, self.offset))
 
 
 @configclass
