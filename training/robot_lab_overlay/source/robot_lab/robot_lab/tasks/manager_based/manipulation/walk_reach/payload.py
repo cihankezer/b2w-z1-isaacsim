@@ -61,6 +61,27 @@ def composite(mass_b, com_b, inertia_b, m, p, radius):
     return mass, com, inertia
 
 
+def write_link06(view, body, ids, m, nominal_mass, nominal_com, nominal_inertia, point, radius, buffers=None):
+    """Write the composite payload body for env rows ids (CPU long) with masses m (CPU float32) through `view`.
+
+    buffers = (masses, coms, inertias): the full tensor-API buffers to modify in place and write (T4 presets:
+    the startup snapshot). buffers = None (WP1 DR presets, WP1 §3 Interaction 3): read the current buffers from
+    the view right before writing, so every other body is written back exactly as read. Only column `body` of the
+    rows ids is changed; it is always composed from the nominal link06 values.
+    """
+    masses, coms, inertias = buffers if buffers is not None else (view.get_masses(), view.get_coms(),
+                                                                   view.get_inertias())
+    mass, com, inertia = composite(nominal_mass[ids], nominal_com[ids, :3], nominal_inertia[ids].reshape(-1, 3, 3),
+                                   m, point[ids], radius)
+    masses[ids, body] = mass
+    coms[ids, body] = torch.cat([com, nominal_com[ids, 3:]], dim=1)
+    inertias[ids, body] = inertia.reshape(-1, 9)
+    view.set_masses(masses, ids)
+    view.set_coms(coms, ids)
+    view.set_inertias(inertias, ids)
+    return masses, coms, inertias
+
+
 def sample_mass(n, generator, zero_probability, mass_range, device):
     """§4.1: m = 0 with probability zero_probability, else U[mass_range]. Always two draws per env from the
     payload's own generator (fixed consumption, independent of the command/goal stream)."""

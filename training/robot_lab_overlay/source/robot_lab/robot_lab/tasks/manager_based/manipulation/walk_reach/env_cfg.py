@@ -20,6 +20,11 @@ T4 payload presets (TASK_T4.md v0.9.1 §7): identical to their base preset plus 
 terms of the goal filter and the payload diagnostics recorder (no observation, reward, PPO or termination change):
   TrainT4SEnvCfg   train-t4s   train-t1t2 + payload
   TrainT4EnvCfg    train-t4    train-t3 (v1.2) + payload
+
+WP1 DR presets (WP1_DR_TEACHER_STUDENT.md v0.4 §3, §4, §7): base preset + payload (k = 0.8 feasibility artifact, live
+mass/CoM/inertia read), startup DR (friction, base/link mass, base CoM), reset DR (motor strength, latency), ground
+friction combine mode "multiply" (DR presets only) and the 73-dim `privileged` observation group:
+  TrainT1DRTeacherEnvCfg  train-t1-dr-teacher  train-t1 + DR (no Gym ID / runner yet: WP1 stage 2)
 """
 
 import isaaclab.envs.mdp as mdp
@@ -35,6 +40,8 @@ from ..standing_ee.env_cfg import SceneCfg
 from ..standing_ee.terminations import StandingDrift
 from . import protocol as P
 from .baseline_runtime import SuiteRewardsCfg
+from .dr_cfg import DRCfg
+from .dr_runtime import DelayedStandingActionCfg, MotorStrengthEvent, PrivilegedCfg, StartupDREvent
 from .payload_cfg import PayloadCfg
 from .payload_runtime import PayloadEvent, PayloadRecordersCfg
 from .runtime import VELOCITY, ClassifiedContact, WalkReachTargetCommandCfg, WalkVelocityCommandCfg
@@ -142,5 +149,41 @@ class TrainT4EnvCfg(TrainT3EnvCfg):
     recorders = PayloadRecordersCfg()
 
 
+@configclass
+class DREventsCfg(PayloadEventsCfg):
+    nominal_material = None                                            # replaced by the startup friction DR
+    dr_startup = EventTermCfg(func=StartupDREvent, mode="startup")
+    # Reset order: root, joints, payload, motor strength; latency is sampled by the action term's reset.
+    dr_strength = EventTermCfg(func=MotorStrengthEvent, mode="reset")
+
+
+@configclass
+class DRActionsCfg:
+    joints = DelayedStandingActionCfg()
+
+
+@configclass
+class DRObservationsCfg(ObservationsCfg):
+    privileged = PrivilegedCfg()
+
+
+@configclass
+class TrainT1DRTeacherEnvCfg(TrainT1EnvCfg):
+    payload = PayloadCfg(enabled=True, feasibility_arm_strength=0.8, live_read=True)
+    dr = DRCfg()
+    events = DREventsCfg()
+    actions = DRActionsCfg()
+    observations = DRObservationsCfg()
+    recorders = PayloadRecordersCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.tcp_target.guaranteed_fallback = True   # as train-t4s: payload exhaustion -> fallback (T4 §6.1)
+        # Effective friction = robot sample (WP1 §11 decision 1). New config objects: nominal presets keep "average".
+        ground = self.scene.ground
+        material = ground.spawn.physics_material.replace(friction_combine_mode="multiply")
+        self.scene = self.scene.replace(ground=ground.replace(spawn=ground.spawn.replace(physics_material=material)))
+
+
 PRESETS = {"train-t1": TrainT1EnvCfg, "train-t1t2": TrainT1T2EnvCfg, "train-t3": TrainT3EnvCfg,
-           "train-t4s": TrainT4SEnvCfg, "train-t4": TrainT4EnvCfg}
+           "train-t4s": TrainT4SEnvCfg, "train-t4": TrainT4EnvCfg, "train-t1-dr-teacher": TrainT1DRTeacherEnvCfg}

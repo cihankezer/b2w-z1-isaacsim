@@ -28,3 +28,4 @@ class PayloadCfg:
     feasibility_sha256: str = ""               # empty: the pins in walk_reach/payload.py (diagnostics may override)
     feasibility_arrays_sha256: str = ""
     filter_goals: bool = True                  # T4 presets: §6 sampler filter (goal and segment m_max >= m)
+    live_read: bool = False                    # WP1 DR presets: read mass/CoM/inertia live before each write (WP1 §3)

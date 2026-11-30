@@ -165,7 +165,7 @@ Measurement definitions (proposal, filled in for implementation; the gate values
 - Action std: mean policy std over the 22 action dimensions, rsl_rl `Policy/mean_noise_std`, at every iteration 1–200 (the WP1 sweep's diverging runs B/C reached 1.15).
 - Episode length increasing: mean over iterations 181–200 > mean over 1–20 (B-5 windows).
 - T1 survival and position error: T1 protocol 2.1.0, seeds 1101–1103, fixed family; survival success rate and steady-state d_p mean over successful targets, each a mean over seeds (as for v0.9 in `BASELINE_REWARD_PPO.md` P-1: 0.913 and 0.176 m). Needs the teacher controller in `eval_t1.py` (§6.1).
-- Plateau: judged from the 50-iteration block means of step-weighted d_p and d_θ (`summarize_training.py`); no numeric threshold set.
+- Plateau (approved 2026-11-30): the block means of step-weighted d_p and d_θ over iterations 2500–3000 each improve by < 3 % relative to the block means over 2000–2500 (`summarize_training.py` tags `SuiteReward/d_p_step`, `d_theta_step`).
 - Linear probes: least-squares linear map with intercept, fit on one set of held-out DR rollouts and scored (R²) on a disjoint set; target = the sampled DR parameter. "Per DR-parameter probe" for the student: the same probe from ẑ, for the parameters probed in the teacher (payload mass, friction); R²(ẑ vs z) per latent dimension is reported in addition.
 - Student fail action at iteration 1000 was not specified; default proposal: stop and report, as for the teacher gates.
 - DR evaluation for the student final gate: T1 protocol on the fixed-seed DR env of EV-A1, same seeds for teacher (true privileged values) and student.

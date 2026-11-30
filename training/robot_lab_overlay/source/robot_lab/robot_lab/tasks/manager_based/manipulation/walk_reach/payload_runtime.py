@@ -1,4 +1,4 @@
-"""Isaac Lab side of the T4 payload (TASK_T4.md v0.9.1 §4.4, §7). Registered only by the T4 presets.
+"""Isaac Lab side of the T4 payload (TASK_T4.md v0.9.1 §4.4, §7). Registered only by the T4 and WP1 DR presets.
 
 PayloadEvent      reset event (mode "reset"): samples m from its own generator (or the fixed condition) and
                   writes the composite link06 mass / CoM / inertia through the PhysX view for the resetting
@@ -26,7 +26,7 @@ from isaaclab.utils import configclass
 
 from .baseline_math import pose_errors
 from . import payload as PL
-from .payload import MASS_BINS_KG, composite, mass_bin, sample_mass
+from .payload import MASS_BINS_KG, mass_bin, sample_mass, write_link06
 
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 SATURATION_FRACTION = 0.95
@@ -127,16 +127,11 @@ class PayloadEvent(ManagerTermBase):
         ids, m_cpu = ids[changed], m_cpu[changed]
         if not len(ids):
             return
-        mass, com, inertia = composite(self.nominal_mass[ids], self.nominal_com[ids, :3],
-                                       self.nominal_inertia[ids].reshape(-1, 3, 3), m_cpu, self.point[ids],
-                                       self.p.sphere_radius_m)
-        self.masses[ids, self.body] = mass
-        self.coms[ids, self.body] = torch.cat([com, self.nominal_com[ids, 3:]], dim=1)
-        self.inertias[ids, self.body] = inertia.reshape(-1, 9)
-        view = self.robot.root_physx_view
-        view.set_masses(self.masses, ids)
-        view.set_coms(self.coms, ids)
-        view.set_inertias(self.inertias, ids)
+        # T4 presets write their startup snapshot; WP1 DR presets (live_read) read the view right before writing so
+        # the startup DR of every other body survives (WP1 §3 Interaction 3, test DR-A6).
+        buffers = None if self.p.live_read else (self.masses, self.coms, self.inertias)
+        write_link06(self.robot.root_physx_view, self.body, ids, m_cpu, self.nominal_mass, self.nominal_com,
+                     self.nominal_inertia, self.point, self.p.sphere_radius_m, buffers)
         self.mass[ids.to(self.device)] = m_cpu.to(self.device)
         self.setter_s += time.perf_counter() - t0
         self.setter_calls += 1
