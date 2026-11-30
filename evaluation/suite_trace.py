@@ -13,7 +13,8 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--preset", choices=("t1", "t2", "train-t1", "train-t1t2", "train-t3", "train-t4s", "train-t4"),
+    parser.add_argument("--preset", choices=("t1", "t2", "train-t1", "train-t1t2", "train-t3", "train-t4s", "train-t4",
+                                                 "train-t1-dr-teacher", "train-t1-dr-student"),
                         required=True)
     parser.add_argument("--payload-fixed", type=float, nargs="*", help="T4 presets: fixed payload masses (kg)")
     parser.add_argument("--no-goal-filter", action="store_true",
@@ -51,7 +52,8 @@ def main():
             task = "RobotLab-Isaac-T2-Reach-Eval-Unitree-B2W-Z1-v0"
         else:
             cfg = importlib.import_module(package + ".walk_reach.env_cfg").PRESETS[args.preset]()
-            label = {"train-t1": "T1", "train-t1t2": "T1T2", "train-t3": "T3", "train-t4s": "T4S", "train-t4": "T4"}[args.preset]
+            label = {"train-t1": "T1", "train-t1t2": "T1T2", "train-t3": "T3", "train-t4s": "T4S", "train-t4": "T4",
+                     "train-t1-dr-teacher": "T1-DR-Teacher", "train-t1-dr-student": "T1-DR-Student"}[args.preset]
             task = f"RobotLab-Isaac-Suite-Train-{label}-Unitree-B2W-Z1-v0"
             if args.payload_fixed is not None:
                 cfg.payload.fixed = tuple(args.payload_fixed)
@@ -85,6 +87,9 @@ def main():
                                  ("command", command.command), ("terminated", terminated), ("truncated", truncated),
                                  ("reward", reward)):
                 record(name, tensor)
+            for group in obs:                       # WP1 DR presets: privileged / proprio_history groups
+                if group != "policy":
+                    record("observation_" + group, obs[group])
             if args.preset.startswith("train-"):
                 record("velocity_command", env.command_manager.get_command("base_velocity"))
                 record("goal_node", command.sampler.goal_node)

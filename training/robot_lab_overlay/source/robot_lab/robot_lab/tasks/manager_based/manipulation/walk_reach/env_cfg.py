@@ -23,13 +23,15 @@ terms of the goal filter and the payload diagnostics recorder (no observation, r
 
 WP1 DR presets (WP1_DR_TEACHER_STUDENT.md v0.4 §3, §4, §7): base preset + payload (k = 0.8 feasibility artifact, live
 mass/CoM/inertia read), startup DR (friction, base/link mass, base CoM), reset DR (motor strength, latency), ground
-friction combine mode "multiply" (DR presets only) and the 73-dim `privileged` observation group:
+friction combine mode "multiply" (DR presets only) and the 73-dim `privileged` observation group; no recorders
+(no Payload/* diagnostics scalars, no second observation pass per step):
   TrainT1DRTeacherEnvCfg  train-t1-dr-teacher  train-t1 + DR
   TrainT1DRStudentEnvCfg  train-t1-dr-student  train-t1-dr-teacher + `proprio_history` (10 frames, term-major, §6)
 """
 
 import isaaclab.envs.mdp as mdp
-from isaaclab.managers import EventTermCfg, ObservationTermCfg, SceneEntityCfg, TerminationTermCfg
+from isaaclab.managers import (EventTermCfg, ObservationTermCfg, RecorderManagerBaseCfg, SceneEntityCfg,
+                               TerminationTermCfg)
 from isaaclab.utils import configclass
 
 from ..reach_height.env_cfg import ObservationsCfg as T2ObservationsCfg
@@ -176,7 +178,9 @@ class TrainT1DRTeacherEnvCfg(TrainT1EnvCfg):
     events = DREventsCfg()
     actions = DRActionsCfg()
     observations = DRObservationsCfg()
-    recorders = PayloadRecordersCfg()
+    # No recorders: any active recorder makes Isaac Lab compute every observation group a second time per step
+    # (pre-reset, manager_based_rl_env.py:210-213); the Payload/* diagnostics scalars are not logged in DR presets.
+    recorders = RecorderManagerBaseCfg()
 
     def __post_init__(self):
         super().__post_init__()
