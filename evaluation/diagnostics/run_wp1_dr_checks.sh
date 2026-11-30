@@ -29,6 +29,14 @@ for item in "$@"; do
     a9-train-t4s) run a9-train-t4s 1800 evaluation/suite_trace.py --preset train-t4s --payload-fixed 0 --reference $REF/t4/a1-train-t1t2-20261127T223803Z-6f547d1d/artifacts/trace.npz ;;
     a9-train-t4) run a9-train-t4 1800 evaluation/suite_trace.py --preset train-t4 --payload-fixed 0 --reference $REF/t4/a1-train-t3-20261127T223935Z-99937908/artifacts/trace.npz ;;
     a9r-train-t4s) run a9r-train-t4s 1800 evaluation/suite_trace.py --preset train-t4s --strict ${A9R_REF:+--reference "$A9R_REF"} ;;
+    smoke-teacher)   # §8 smoke: 200 iterations, ordinary installed train.py (B-5 style)
+      LAUNCH_WORKDIR=/t1-run run wp1-smoke-teacher 7200 repos/robot_lab/scripts/reinforcement_learning/rsl_rl/train.py \
+        --task RobotLab-Isaac-Suite-Train-T1-DR-Teacher-Unitree-B2W-Z1-v0 --headless --num_envs 4096 --max_iterations 200 ;;
+    smoke-student)   # needs TEACHER_CKPT (container path of the teacher smoke checkpoint)
+      [ -n "${TEACHER_CKPT:-}" ] || { echo "TEACHER_CKPT unset"; exit 2; }
+      LAUNCH_WORKDIR=/t1-run run wp1-smoke-student 7200 repos/robot_lab/scripts/reinforcement_learning/rsl_rl/train.py \
+        --task RobotLab-Isaac-Suite-Train-T1-DR-Student-Unitree-B2W-Z1-v0 --headless --num_envs 4096 --max_iterations 200 \
+        "agent.policy.teacher_checkpoint=$TEACHER_CKPT" ;;
     *) echo "unknown item $item"; exit 2 ;;
   esac
   echo "$(date -u +%FT%TZ) done $item"

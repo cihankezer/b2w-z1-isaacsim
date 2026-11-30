@@ -24,7 +24,8 @@ terms of the goal filter and the payload diagnostics recorder (no observation, r
 WP1 DR presets (WP1_DR_TEACHER_STUDENT.md v0.4 §3, §4, §7): base preset + payload (k = 0.8 feasibility artifact, live
 mass/CoM/inertia read), startup DR (friction, base/link mass, base CoM), reset DR (motor strength, latency), ground
 friction combine mode "multiply" (DR presets only) and the 73-dim `privileged` observation group:
-  TrainT1DRTeacherEnvCfg  train-t1-dr-teacher  train-t1 + DR (no Gym ID / runner yet: WP1 stage 2)
+  TrainT1DRTeacherEnvCfg  train-t1-dr-teacher  train-t1 + DR
+  TrainT1DRStudentEnvCfg  train-t1-dr-student  train-t1-dr-teacher + `proprio_history` (10 frames, term-major, §6)
 """
 
 import isaaclab.envs.mdp as mdp
@@ -37,6 +38,7 @@ from ..reach_height.env_cfg import TerminationsCfg as T2TerminationsCfg
 from ..reach_height.env_cfg import TrainingEventsCfg
 from ..standing_ee.env_cfg import EventsCfg as T1EventsCfg
 from ..standing_ee.env_cfg import SceneCfg
+from ..standing_ee.observations import SuitePolicyCfg
 from ..standing_ee.terminations import StandingDrift
 from . import protocol as P
 from .baseline_runtime import SuiteRewardsCfg
@@ -185,5 +187,32 @@ class TrainT1DRTeacherEnvCfg(TrainT1EnvCfg):
         self.scene = self.scene.replace(ground=ground.replace(spawn=ground.spawn.replace(physics_material=material)))
 
 
+@configclass
+class ProprioHistoryCfg(SuitePolicyCfg):
+    """§6: the proprioceptive terms of the policy group (obs_95[0:72], same term configs), 10 frames each,
+    flattened per term (oldest first) and concatenated: 720 dims, term-major (§6.2 item 4, TS-A4)."""
+
+    base_velocity_goal = None
+    tcp_goal_body = None
+    tcp_pose_body = None
+    tcp_pose_error_body = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.history_length = 10
+        self.flatten_history_dim = True
+
+
+@configclass
+class DRStudentObservationsCfg(DRObservationsCfg):
+    proprio_history = ProprioHistoryCfg()
+
+
+@configclass
+class TrainT1DRStudentEnvCfg(TrainT1DRTeacherEnvCfg):
+    observations = DRStudentObservationsCfg()
+
+
 PRESETS = {"train-t1": TrainT1EnvCfg, "train-t1t2": TrainT1T2EnvCfg, "train-t3": TrainT3EnvCfg,
-           "train-t4s": TrainT4SEnvCfg, "train-t4": TrainT4EnvCfg, "train-t1-dr-teacher": TrainT1DRTeacherEnvCfg}
+           "train-t4s": TrainT4SEnvCfg, "train-t4": TrainT4EnvCfg, "train-t1-dr-teacher": TrainT1DRTeacherEnvCfg,
+           "train-t1-dr-student": TrainT1DRStudentEnvCfg}
