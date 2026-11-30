@@ -31,6 +31,9 @@ def main():
     parser.add_argument("--ground-filter", default="/World/ground/GroundPlane/CollisionPlane")
     parser.add_argument("--resets", type=int, default=1000)
     parser.add_argument("--steps", type=int, default=1200)
+    parser.add_argument("--sim-dt", type=float, help="a3: physics dt override (finite-difference resolution test)")
+    parser.add_argument("--tip-mu", type=float, default=0.45,
+                        help="friction: envs with robot mu below this slide sideways without tipping (criterion set)")
     parser.add_argument("--out", type=Path, default=Path("/t1-run/artifacts"))
     from isaaclab.app import AppLauncher
     AppLauncher.add_app_launcher_args(parser)
@@ -244,19 +247,44 @@ def check_friction(args, result):
     mu = R.dr_term(env, "dr_startup").samples["friction"].cpu()
     q = robot.data.root_quat_w
     v = quat_apply(q, torch.tensor([[0.0, 1.0, 0.0]], device=env.device).expand(env.num_envs, -1))
-    robot.write_root_velocity_to_sim(torch.cat([v, torch.zeros_like(v)], dim=1))
+    robot.write_root_velocity_to_sim(torch.cat([1.5 * v, torch.zeros_like(v)], dim=1))
     feet = [robot.body_names.index(n) for n in sensor.body_names]
     ratios = [[] for _ in range(env.num_envs)]
+    masses = robot.root_physx_view.get_masses().to(env.device)                    # (N, B), includes DR and payload
+    side0 = quat_apply(q, torch.tensor([[0.0, 1.0, 0.0]], device=env.device).expand(env.num_envs, -1))
+    contacts = env.scene["contacts"]
+    wheel_ids = [contacts.body_names.index(n) for n in DR.WHEEL_BODIES]
+    momentum, normal, all_sliding = [], [], []
     for _ in range(150):
         env.step(zero)
+        # Newton: d(lateral momentum)/dt = sum of lateral contact forces = -mu_eff * sum of normal forces (sliding)
+        momentum.append(((masses[..., None] * robot.data.body_com_lin_vel_w).sum(dim=1) * side0).sum(-1))
+        normal.append(contacts.data.net_forces_w[:, wheel_ids, 2].sum(dim=1))
         fn = sensor.data.force_matrix_w.sum(dim=2).norm(dim=-1)            # (N, 4)
         ft = sensor.data.friction_forces_w.sum(dim=2).norm(dim=-1)
         side = quat_apply(robot.data.root_quat_w, torch.tensor([[0.0, 1.0, 0.0]], device=env.device).expand(env.num_envs, -1))
         v_lat = (robot.data.body_lin_vel_w[:, feet] * side[:, None]).sum(dim=-1).abs()
         sliding = (fn > 20.0) & (v_lat > 0.05)
+        all_sliding.append(((v_lat > 0.05) | (fn <= 20.0)).all(dim=1) & (v_lat > 0.05).any(dim=1))
         r = (ft / fn.clamp(min=1e-6)).cpu()
         for i, j in sliding.nonzero().cpu().tolist():
             ratios[i].append(float(r[i, j]))
+    P, Fn, S = torch.stack(momentum, 1).cpu(), torch.stack(normal, 1).cpu(), torch.stack(all_sliding, 1).cpu()
+    dt = env.step_dt
+    mu_mom = torch.full((env.num_envs,), float("nan"))
+    for i in range(env.num_envs):
+        idx = S[i].nonzero()[:, 0]
+        idx = idx[idx >= 1][:10]                       # first 10 sliding substeps (50 ms)
+        if len(idx) >= 4:
+            mu_mom[i] = float(-(P[i, idx] - P[i, idx - 1]).sum() / dt / Fn[i, idx].sum())
+    ok_m = ~torch.isnan(mu_mom)
+    A_m = torch.stack([mu[ok_m], torch.ones(int(ok_m.sum()))], dim=1).double()
+    m_slope, m_icpt = torch.linalg.lstsq(A_m, mu_mom[ok_m].double()[:, None]).solution[:, 0].tolist()
+    result.update(momentum_method=dict(n_valid_envs=int(ok_m.sum()), fit_slope=m_slope, fit_intercept=m_icpt,
+                                       median_abs_err_vs_multiply=float((mu_mom - mu)[ok_m].abs().median()),
+                                       max_abs_err_vs_multiply=float((mu_mom - mu)[ok_m].abs().max()),
+                                       median_abs_err_vs_average=float((mu_mom - (mu + 1) / 2)[ok_m].abs().median()),
+                                       per_env=[[float(mu[i]), float(mu_mom[i])] for i in range(env.num_envs)]))
     meas = torch.tensor([float(torch.tensor(x).median()) if x else float("nan") for x in ratios])
     n = torch.tensor([len(x) for x in ratios])
     valid = n >= 3
@@ -270,7 +298,15 @@ def check_friction(args, result):
                   fit_slope=slope, fit_intercept=intercept,
                   per_env=[dict(mu_robot=float(mu[i]), mu_measured=float(meas[i]), sliding_samples=int(n[i]))
                            for i in range(env.num_envs)])
-    ok = int(valid.sum()) >= env.num_envs // 2 and float(e_mult.median()) < 0.05 and float(e_mult.median()) < float(e_avg.median())
+    # Above the tipping ratio (half track / CoM height ~ 0.5) the robot pivots instead of sliding: the slide test
+    # can only check mu below it. Under "average" every env would show mu_eff >= 0.65.
+    low = ok_m & (mu < args.tip_mu)
+    e_low_m, e_low_a = (mu_mom - mu)[low].abs(), (mu_mom - (mu + 1) / 2)[low].abs()
+    result["below_tipping"] = dict(tip_mu=args.tip_mu, n_envs=int(low.sum()), max_abs_err_vs_multiply=float(e_low_m.max()),
+                                   median_abs_err_vs_multiply=float(e_low_m.median()),
+                                   min_abs_err_vs_average=float(e_low_a.min()))
+    b = result["below_tipping"]
+    ok = b["n_envs"] >= 5 and b["max_abs_err_vs_multiply"] < 0.03 and b["min_abs_err_vs_average"] > 0.1
     result["status"] = "passed" if ok else "failed"
     return env
 
@@ -322,7 +358,10 @@ def check_a3(args, result):
     import torch
     from isaaclab.utils.math import axis_angle_from_quat, quat_apply, quat_apply_inverse, quat_conjugate, quat_mul
     _, DR, R, PL, PR = modules()
-    env = make(args, decimation=1, no_terminations=True)
+    def mutate(cfg):
+        if args.sim_dt:
+            cfg.sim.dt = args.sim_dt
+    env = make(args, decimation=1, no_terminations=True, mutate=mutate)
     robot, sensor = env.scene["robot"], env.scene["contacts"]
     view = robot.root_physx_view
     env.reset(seed=17)
@@ -336,17 +375,18 @@ def check_a3(args, result):
     for name, d in DR.PRIVILEGED_LAYOUT:
         s[name] = slice(i, i + d)
         i += d
-    a = torch.zeros(env.num_envs, 22, device=env.device)
     hist, errs = [], {k: 0.0 for k in s}
     dt = env.step_dt
-    for step in range(160):
-        a = 0.9 * a + 0.1 * 0.3 * torch.randn(env.num_envs, 22, device=env.device, generator=g)
+    amp = 0.2 * torch.rand(env.num_envs, 22, device=env.device, generator=g)
+    phase = 6.283 * torch.rand(env.num_envs, 22, device=env.device, generator=g)
+    for step in range(int(round(2.0 / dt))):
+        a = amp * torch.sin(6.283 * 0.5 * step * dt + phase)            # 0.5 Hz, smooth
         obs, *_ = env.step(a)
         p = obs["privileged"]
         d = robot.data
         tcp = d.body_pos_w[:, link06] + quat_apply(d.body_quat_w[:, link06], off)
         hist.append((tcp.clone(), d.body_quat_w[:, link06].clone(), d.root_quat_w.clone(), p[:, s["tcp_twist"]].clone()))
-        if step % 20:
+        if step % int(round(0.2 / dt)):
             continue
         masses, coms = view.get_masses().to(env.device), view.get_coms().to(env.device)
         nom_m, nom_c = st.nominal[0].to(env.device), st.nominal[1].to(env.device)
@@ -363,20 +403,26 @@ def check_a3(args, result):
             if name != "tcp_twist":
                 errs[name] = max(errs[name], float((p[:, s[name]] - expect[:, s[name]]).abs().max()))
     # TCP twist vs central finite differences of the TCP pose (base frame at t)
-    lin_e, lin_s, ang_e, ang_s = [], [], [], []
-    for t in range(1, len(hist) - 1):
-        (p0, q0, _, _), (_, _, qb, tw), (p2, q2, _, _) = hist[t - 1], hist[t], hist[t + 1]
-        v = quat_apply_inverse(qb, (p2 - p0) / (2 * dt))
-        w = quat_apply_inverse(qb, axis_angle_from_quat(quat_mul(q2, quat_conjugate(q0))) / (2 * dt))
-        lin_e.append(tw[:, :3] * DR.TCP_LIN_M_S - v)
-        lin_s.append(v)
-        ang_e.append(tw[:, 3:] * DR.TCP_ANG_RAD_S - w)
-        ang_s.append(w)
     rms = lambda x: float(torch.cat(x).square().mean().sqrt())  # noqa: E731
-    twist = dict(lin_rel_rms=rms(lin_e) / rms(lin_s), ang_rel_rms=rms(ang_e) / rms(ang_s),
-                 lin_rms_m_s=rms(lin_s), ang_rms_rad_s=rms(ang_s), dt=dt)
+
+    def fd(before, after, span):
+        lin_e, lin_s, ang_e, ang_s = [], [], [], []
+        for t in range(1, len(hist) - 1):
+            (p0, q0, _, _), (p2, q2, _, _) = hist[t + before], hist[t + after]
+            _, _, qb, tw = hist[t]
+            v = quat_apply_inverse(qb, (p2 - p0) / (span * dt))
+            w = quat_apply_inverse(qb, axis_angle_from_quat(quat_mul(q2, quat_conjugate(q0))) / (span * dt))
+            lin_e.append(tw[:, :3] * DR.TCP_LIN_M_S - v)
+            lin_s.append(v)
+            ang_e.append(tw[:, 3:] * DR.TCP_ANG_RAD_S - w)
+            ang_s.append(w)
+        return dict(lin_rel_rms=rms(lin_e) / rms(lin_s), ang_rel_rms=rms(ang_e) / rms(ang_s),
+                    lin_rms_m_s=rms(lin_s), ang_rms_rad_s=rms(ang_s))
+    # PhysX integrates semi-implicitly (pose(t) = pose(t-1) + velocity(t) dt), so the backward difference is the
+    # consistent one; the central difference is reported for comparison.
+    twist = dict(backward=fd(-1, 0, 1), central=fd(-1, 1, 2), dt=dt)
     result.update(slice_max_abs_err=errs, twist_fd=twist)
-    ok = max(errs.values()) <= 1e-5 and twist["lin_rel_rms"] <= 0.01 and twist["ang_rel_rms"] <= 0.01
+    ok = max(errs.values()) <= 1e-5 and twist["backward"]["lin_rel_rms"] <= 0.01 and twist["backward"]["ang_rel_rms"] <= 0.01
     result["status"] = "passed" if ok else "failed"
     return env
 
@@ -435,21 +481,22 @@ def check_latency(args, result):
         for _ in range(3):
             env.step(a)
         log.clear()
+        env.step(a)
+        old_pos, old_vel = log[-1][0][:, None], log[-1][1][:, None]
+        log.clear()
         b = a.clone()
         b[:, 16] = delta            # joint1 (action index 16)
         b[:, 12] = delta            # FR wheel (action index 12)
         env.step(b)
         pos = torch.stack([x[0] for x in log], dim=1)     # (N, 4)
         vel = torch.stack([x[1] for x in log], dim=1)
-        new_pos, new_vel = pos[:, -1:], vel[:, -1:]
-        d_pos = (pos != new_pos).sum(dim=1)
-        d_vel = (vel != new_vel).sum(dim=1)
+        d_pos = (pos == old_pos).sum(dim=1)          # substeps still applying the previous step's target
+        d_vel = (vel == old_vel).sum(dim=1)
         k = term.latency
-        # k = 4: all four substeps keep the old target (the new one appears at the next policy step)
-        return dict(substeps=len(log), pos_ok=bool(torch.equal(d_pos, torch.where(k < 4, k, 4 * torch.ones_like(k)))),
-                    vel_ok=bool(torch.equal(d_vel, torch.where(k < 4, k, 4 * torch.ones_like(k)))),
-                    k_hist=torch.bincount(k, minlength=5).tolist(),
-                    mismatch=int((d_pos != k).sum()))
+        changed = (pos[:, -1:] != old_pos)[:, 0] | (k == 4)   # the new target differs from the old (k < 4)
+        return dict(substeps=len(log), pos_ok=bool(torch.equal(d_pos, k)), vel_ok=bool(torch.equal(d_vel, k)),
+                    k_hist=torch.bincount(k, minlength=5).tolist(), mismatch=int((d_pos != k).sum()),
+                    new_target_seen=bool(changed.all()))
     first = measure(0.1)
     ids = torch.arange(0, env.num_envs, 2, device=env.device)
     old_k = term.latency.clone()
@@ -487,12 +534,18 @@ def check_fallback(args, result):
     keep[sampler.pool.home] = True
     f.goal_m_max[~keep] = 0.0
     before = dict(sampler.counts)
-    bad, modes = 0, set()
+    bad, modes, assigned = 0, set(), 0
+    previous = sampler.goal_node.clone()
     for _ in range(args.steps):
         env.step(zero)
         nodes = sampler.goal_node
-        bad += int((f.goal_m_max[nodes] < 1.0).sum())
-        modes |= set(sampler.pool.mode[nodes].unique().tolist())
+        new = nodes != previous                      # goals assigned after the patch (earlier ones still hold)
+        assigned += int(new.sum())
+        bad += int((new & (f.goal_m_max[nodes] < 1.0)).sum())
+        if bool(new.any()):
+            modes |= set(sampler.pool.mode[nodes[new]].unique().tolist())
+        previous = nodes.clone()
+    result["goals_assigned_after_patch"] = assigned
     forced = {k: sampler.counts[k] - before.get(k, 0) for k in sampler.counts}
     result.update(normal_counts=normal, forced_counts=forced, infeasible_goal_env_steps=bad,
                   goal_modes_seen=sorted(modes))

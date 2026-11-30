@@ -18,6 +18,7 @@ for item in "$@"; do
   case $item in
     build|readback|friction|a6|a3|a1|latency|fallback)
       run "dr-$item" 1800 evaluation/diagnostics/wp1_dr_checks.py --check "$item" ${FRICTION_FILTER:+--ground-filter "$FRICTION_FILTER"} ;;
+    a3-dt1ms) run dr-a3-dt1ms 1800 evaluation/diagnostics/wp1_dr_checks.py --check a3 --sim-dt 0.001 ;;
     materials-dr) run dr-materials-dr 900 evaluation/diagnostics/wp1_dr_checks.py --check materials --preset train-t1-dr-teacher ;;
     materials-nominal) run dr-materials-nominal 900 evaluation/diagnostics/wp1_dr_checks.py --check materials --preset train-t1 ;;
     a5-t1) run a5-t1 1800 evaluation/suite_trace.py --preset t1 --reference $REF/t3/diag-v11-ref-t1-20261126T104822Z-bd2f0bb1/artifacts/trace.npz ;;
