@@ -375,7 +375,7 @@ def check_a3(args, result):
     for name, d in DR.PRIVILEGED_LAYOUT:
         s[name] = slice(i, i + d)
         i += d
-    hist, errs = [], {k: 0.0 for k in s}
+    hist, errs, jac = [], {k: 0.0 for k in s}, {}
     dt = env.step_dt
     amp = 0.2 * torch.rand(env.num_envs, 22, device=env.device, generator=g)
     phase = 6.283 * torch.rand(env.num_envs, 22, device=env.device, generator=g)
@@ -386,6 +386,18 @@ def check_a3(args, result):
         d = robot.data
         tcp = d.body_pos_w[:, link06] + quat_apply(d.body_quat_w[:, link06], off)
         hist.append((tcp.clone(), d.body_quat_w[:, link06].clone(), d.root_quat_w.clone(), p[:, s["tcp_twist"]].clone()))
+        # Independent reference: generalized velocities through the PhysX Jacobian (floating base: 6 base columns
+        # [root COM linear, angular] then the dofs). Two readings of the Jacobian's linear rows are evaluated.
+        u = torch.cat([view.get_root_velocities(), view.get_dof_velocities()], dim=1).to(env.device)
+        tw_j = (view.get_jacobians()[:, link06].to(env.device) @ u[..., None])[..., 0]             # (N, 6) world
+        r_tcp = quat_apply(d.body_quat_w[:, link06], off)
+        r_com = quat_apply(d.body_quat_w[:, link06], view.get_coms()[:, link06, :3].to(env.device))
+        w_j = tw_j[:, 3:]
+        for key, v_j in (("jacobian_link_origin", tw_j[:, :3] + torch.cross(w_j, r_tcp, dim=1)),
+                         ("jacobian_link_com", tw_j[:, :3] + torch.cross(w_j, r_tcp - r_com, dim=1))):
+            ref_b = torch.cat([quat_apply_inverse(d.root_quat_w, v_j) / DR.TCP_LIN_M_S,
+                               quat_apply_inverse(d.root_quat_w, w_j) / DR.TCP_ANG_RAD_S], dim=1)
+            jac.setdefault(key, []).append((p[:, s["tcp_twist"]] - ref_b, ref_b))
         if step % int(round(0.2 / dt)):
             continue
         masses, coms = view.get_masses().to(env.device), view.get_coms().to(env.device)
@@ -421,8 +433,16 @@ def check_a3(args, result):
     # PhysX integrates semi-implicitly (pose(t) = pose(t-1) + velocity(t) dt), so the backward difference is the
     # consistent one; the central difference is reported for comparison.
     twist = dict(backward=fd(-1, 0, 1), central=fd(-1, 1, 2), dt=dt)
+    for key, rows in jac.items():
+        e, r = torch.cat([x[0] for x in rows]), torch.cat([x[1] for x in rows])
+        twist[key] = dict(lin_rel_rms=float(e[:, :3].square().mean().sqrt() / r[:, :3].square().mean().sqrt()),
+                          ang_rel_rms=float(e[:, 3:].square().mean().sqrt() / r[:, 3:].square().mean().sqrt()))
     result.update(slice_max_abs_err=errs, twist_fd=twist)
-    ok = max(errs.values()) <= 1e-5 and twist["backward"]["lin_rel_rms"] <= 0.01 and twist["backward"]["ang_rel_rms"] <= 0.01
+    # DR-A3 reference (protocol v0.4, amended 2026-11-30): central difference, else J(q) qdot + base twist at the TCP.
+    passing = [k for k in ("central", "jacobian_link_origin", "jacobian_link_com")
+               if twist[k]["lin_rel_rms"] <= 0.01 and twist[k]["ang_rel_rms"] <= 0.01]
+    result["twist_references_passing"] = passing
+    ok = max(errs.values()) <= 1e-5 and bool(passing)
     result["status"] = "passed" if ok else "failed"
     return env
 
