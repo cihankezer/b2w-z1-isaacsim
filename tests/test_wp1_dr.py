@@ -204,10 +204,13 @@ def test_history_layout_term_major_and_reset_fill():
 # ---------------------------------------------------------------- DR-A6 payload write logic (mocked view)
 
 class MockView:
-    """Tensor-API stand-in: get_* return copies; set_*(buffer, ids) store rows ids. Exact (no PhysX rounding)."""
+    """Tensor-API stand-in: get_* return copies; set_*(buffer, ids) store rows ids. Exact unless `rediag`:
+    then every inertia write stores buffer * (1 + 1e-7), a non-idempotent round trip like PhysX's float32
+    re-diagonalization (GPU check DR-A6: drift when a read-back inertia is written back)."""
 
-    def __init__(self, masses, coms, inertias):
+    def __init__(self, masses, coms, inertias, rediag=False):
         self.m, self.c, self.i = masses.clone(), coms.clone(), inertias.clone()
+        self.rediag = rediag
         self.writes = 0
 
     def get_masses(self):
@@ -227,31 +230,40 @@ class MockView:
         self.c[ids] = buf[ids]
 
     def set_inertias(self, buf, ids):
-        self.i[ids] = buf[ids]
+        self.i[ids] = (buf[ids].double() * (1 + 1e-7)).float() if self.rediag else buf[ids]
 
 
 LINK06 = 33
 POINT = torch.tensor([[0.171, 0.0, 0.0]])
 
 
-def startup_view(n=8, seed=3):
+def startup_view(n=8, seed=3, rediag=False):
     nom = nominal_buffers(n, 36, seed)
-    view = MockView(*nom)
+    view = MockView(*nom, rediag=rediag)
     samples = DR.sample_startup(torch.Generator().manual_seed(seed), n)
     links = [i for i in range(1, 30) if i != LINK06][:26]
     dr = DR.apply_body_dr(*nom, 0, links, samples)
     view.set_masses(dr[0], torch.arange(n))
     view.set_coms(dr[1], torch.arange(n))
     view.set_inertias(dr[2], torch.arange(n))
-    return nom, view, dr
+    return nom, view, (view.m.clone(), view.c.clone(), view.i.clone())        # startup state as read back
 
 
-def payload_resets(view, nom, schedule, buffers=None):
+def payload_resets(view, nom, schedule, buffers=None, cache=True):
+    """buffers: fixed snapshot (T4 mode); else live (WP1 mode) with the per-env inertia cache (or, cache=False,
+    writing back the fresh read-back inertia: the drifting variant)."""
     n = nom[0].shape[0]
     point = POINT.repeat(n, 1)
+    inertia_cache, cached = torch.zeros_like(view.i), torch.zeros(n, dtype=torch.bool)
     for ids, m in schedule:
+        if buffers is not None:
+            bufs = buffers
+        elif cache:
+            bufs = PL.live_buffers(view, ids, inertia_cache, cached)
+        else:
+            bufs = (view.get_masses(), view.get_coms(), view.get_inertias())
         PL.write_link06(view, LINK06, ids, m, nom[0][:, LINK06], nom[1][:, LINK06], nom[2][:, LINK06], point, 0.04,
-                        buffers)
+                        bufs)
 
 
 def schedule(n, steps, seed):
@@ -274,12 +286,15 @@ def check_dr_a6(view, nom, dr, m_final):
     other = [b for b in range(36) if b != LINK06]
     assert torch.equal(view.m[:, other], dr[0][:, other])
     assert torch.equal(view.c[:, other, :3], dr[1][:, other, :3])
-    rel = ((view.i[:, other] - dr[2][:, other]).abs() / dr[2][:, other].abs().clamp(min=1e-12)).max()
-    assert float(rel) <= 1e-6
+    assert inertia_tensor_rel(view.i[:, other], dr[2][:, other]) <= 1e-6
     mass, com, inertia = PL.composite(nom[0][:, LINK06], nom[1][:, LINK06, :3], nom[2][:, LINK06].reshape(-1, 3, 3),
                                       m_final, POINT.repeat(len(m_final), 1), 0.04)
     assert torch.equal(view.m[:, LINK06], mass) and torch.equal(view.c[:, LINK06, :3], com)
-    assert torch.equal(view.i[:, LINK06], inertia.reshape(-1, 9))
+    assert inertia_tensor_rel(view.i[:, LINK06], inertia.reshape(-1, 9)) <= 1e-6
+
+
+def inertia_tensor_rel(a, b):
+    return float(((a.double() - b.double()).norm(dim=-1) / b.double().norm(dim=-1)).max())
 
 
 def test_dr_a6_payload_resets_keep_startup_dr_independent_of_order():
@@ -296,6 +311,21 @@ def test_dr_a6_payload_resets_keep_startup_dr_independent_of_order():
     check_dr_a6(view_b, nom, dr, m_final)
     for x, y in ((view_a.m, view_b.m), (view_a.c, view_b.c), (view_a.i, view_b.i)):
         assert torch.equal(x, y)
+
+
+def test_dr_a6_inertia_cache_prevents_round_trip_drift():
+    """With a non-idempotent inertia write, writing back the read-back inertia drifts with the number of writes;
+    the per-env cache keeps the input constant, so the error stays at one round trip."""
+    n = 8
+    sched = schedule(n, 1000, seed=13)
+    nom, view, dr = startup_view(n, rediag=True)
+    payload_resets(view, nom, sched)
+    check_dr_a6(view, nom, dr, final_mass(n, sched))
+    other = [b for b in range(36) if b != LINK06]
+    assert inertia_tensor_rel(view.i[:, other], dr[2][:, other]) <= 1.5e-7
+    nom, drifting, dr = startup_view(n, rediag=True)
+    payload_resets(drifting, nom, sched, cache=False)
+    assert inertia_tensor_rel(drifting.i[:, other], dr[2][:, other]) > 1e-5
 
 
 def test_snapshot_mode_would_erase_startup_dr():

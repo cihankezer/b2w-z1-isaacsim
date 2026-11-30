@@ -26,7 +26,7 @@ from isaaclab.utils import configclass
 
 from .baseline_math import pose_errors
 from . import payload as PL
-from .payload import MASS_BINS_KG, mass_bin, sample_mass, write_link06
+from .payload import MASS_BINS_KG, live_buffers, mass_bin, sample_mass, write_link06
 
 ARM_JOINTS = [f"joint{i}" for i in range(1, 7)]
 SATURATION_FRACTION = 0.95
@@ -105,6 +105,8 @@ class PayloadEvent(ManagerTermBase):
         self.generator.manual_seed(p.seed)
         self.fixed = torch.tensor(p.fixed, dtype=torch.float32, device=self.device) if len(p.fixed) else None
         self.setter_s, self.setter_calls = 0.0, 0
+        self.inertia_cache = torch.zeros_like(self.inertias)            # live_read only (payload.live_buffers)
+        self.inertia_cached = torch.zeros(self.num_envs, dtype=torch.bool)
 
     def __call__(self, env, env_ids):
         ids = torch.arange(self.num_envs, device=self.device) if env_ids is None else \
@@ -127,9 +129,10 @@ class PayloadEvent(ManagerTermBase):
         ids, m_cpu = ids[changed], m_cpu[changed]
         if not len(ids):
             return
-        # T4 presets write their startup snapshot; WP1 DR presets (live_read) read the view right before writing so
-        # the startup DR of every other body survives (WP1 §3 Interaction 3, test DR-A6).
-        buffers = None if self.p.live_read else (self.masses, self.coms, self.inertias)
+        # T4 presets write their startup snapshot; WP1 DR presets (live_read) read mass/CoM live and keep the inertia
+        # read at each env's first write, so the startup DR of every other body survives (WP1 §3 Interaction 3, DR-A6).
+        buffers = live_buffers(self.robot.root_physx_view, ids, self.inertia_cache, self.inertia_cached) \
+            if self.p.live_read else (self.masses, self.coms, self.inertias)
         write_link06(self.robot.root_physx_view, self.body, ids, m_cpu, self.nominal_mass, self.nominal_com,
                      self.nominal_inertia, self.point, self.p.sphere_radius_m, buffers)
         self.mass[ids.to(self.device)] = m_cpu.to(self.device)

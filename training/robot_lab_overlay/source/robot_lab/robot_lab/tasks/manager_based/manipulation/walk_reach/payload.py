@@ -61,16 +61,31 @@ def composite(mass_b, com_b, inertia_b, m, p, radius):
     return mass, com, inertia
 
 
-def write_link06(view, body, ids, m, nominal_mass, nominal_com, nominal_inertia, point, radius, buffers=None):
+def live_buffers(view, ids, inertia_cache, cached):
+    """WP1 DR presets (WP1 §3 Interaction 3): full buffers for a payload write of env rows ids (CPU long).
+
+    Mass and CoM are read from the view right before the write (they round-trip exactly). The inertia of every
+    body is the value read at the env's first payload write (cached per env): PhysX re-diagonalizes each written
+    inertia in float32 without a fixed point, so writing back a fresh read-back drifts (GPU check DR-A6:
+    6e-5 relative after 1000 resets); a constant input keeps the error at one round trip.
+    """
+    masses, coms, inertias = view.get_masses(), view.get_coms(), view.get_inertias()
+    new = ids[~cached[ids]]
+    if len(new):
+        inertia_cache[new] = inertias[new]
+        cached[new] = True
+    inertias[ids] = inertia_cache[ids]
+    return masses, coms, inertias
+
+
+def write_link06(view, body, ids, m, nominal_mass, nominal_com, nominal_inertia, point, radius, buffers):
     """Write the composite payload body for env rows ids (CPU long) with masses m (CPU float32) through `view`.
 
-    buffers = (masses, coms, inertias): the full tensor-API buffers to modify in place and write (T4 presets:
-    the startup snapshot). buffers = None (WP1 DR presets, WP1 §3 Interaction 3): read the current buffers from
-    the view right before writing, so every other body is written back exactly as read. Only column `body` of the
-    rows ids is changed; it is always composed from the nominal link06 values.
+    buffers = (masses, coms, inertias): the full tensor-API buffers to modify in place and write (T4 presets: the
+    startup snapshot; WP1 DR presets: live_buffers). Only column `body` of the rows ids is changed; it is always
+    composed from the nominal link06 values.
     """
-    masses, coms, inertias = buffers if buffers is not None else (view.get_masses(), view.get_coms(),
-                                                                   view.get_inertias())
+    masses, coms, inertias = buffers
     mass, com, inertia = composite(nominal_mass[ids], nominal_com[ids, :3], nominal_inertia[ids].reshape(-1, 3, 3),
                                    m, point[ids], radius)
     masses[ids, body] = mass

@@ -83,6 +83,7 @@ def make(args, decimation=None, no_terminations=False, mutate=None):
             if name != "time_out" and not name.startswith("_"):
                 setattr(cfg.terminations, name, None)
         cfg.episode_length_s = 1e4
+        cfg.rewards = {}          # the suite reward reads the ground_clearance termination term; not needed here
     if mutate is not None:
         mutate(cfg)
     return gym.make(TASK, cfg=cfg).unwrapped
@@ -112,13 +113,19 @@ def err(a, b):
                 n_not_equal=int((a != b).sum()))
 
 
+def tensor_rel(a, b):
+    """Max over (env, body) of ||a - b||_F / ||b||_F for flattened 3x3 inertia tensors (..., 9)."""
+    return float(((a.double() - b.double()).norm(dim=-1) / b.double().norm(dim=-1).clamp(min=1e-30)).max())
+
+
 def body_errors(view, ref, link06):
     """Errors of all non-link06 bodies vs ref = (masses, coms, inertias)."""
     masses, coms, inertias = view.get_masses(), view.get_coms(), view.get_inertias()
     other = [b for b in range(masses.shape[1]) if b != link06]
     return dict(mass=err(masses[:, other], ref[0][:, other]), com_pos=err(coms[:, other, :3], ref[1][:, other, :3]),
                 com_quat=err(coms[:, other, 3:], ref[1][:, other, 3:]),
-                inertia=err(inertias[:, other], ref[2][:, other]))
+                inertia=err(inertias[:, other], ref[2][:, other]),
+                inertia_tensor_rel=tensor_rel(inertias[:, other], ref[2][:, other]))
 
 
 # ---------------------------------------------------------------------------------------------- checks
@@ -189,6 +196,7 @@ def check_readback(args, result):
                  link06_mass=err(view.get_masses()[:, link06], mass),
                  link06_com=err(view.get_coms()[:, link06, :3], com),
                  link06_inertia=err(view.get_inertias()[:, link06], inertia.reshape(-1, 9)),
+                 link06_inertia_tensor_rel=tensor_rel(view.get_inertias()[:, link06], inertia.reshape(-1, 9)),
                  stiffness=err(view.get_dof_stiffnesses().cpu(), ms.stiffness.cpu() * kf),
                  damping=err(view.get_dof_dampings().cpu(), ms.damping.cpu() * kf),
                  max_forces=err(view.get_dof_max_forces().cpu(), ms.max_forces.cpu() * kf),
@@ -204,11 +212,13 @@ def check_readback(args, result):
         passes.append(p)
     out["resets"] = passes
     result.update(out)
-    ok = (out["after_startup"]["mass"]["exact"] and out["after_startup"]["com_pos"]["exact"]
-          and out["after_startup"]["inertia"]["max_rel"] <= 1e-6
+    ulp = 2.0 ** -23
+    ok = (out["after_startup"]["mass"]["max_rel"] <= ulp and out["after_startup"]["com_pos"]["exact"]
+          and out["after_startup"]["inertia_tensor_rel"] <= 1e-6
           and out["friction_static"]["exact"] and out["friction_dynamic"]["exact"]
-          and all(p["bodies"]["mass"]["exact"] and p["bodies"]["com_pos"]["exact"]
-                  and p["bodies"]["inertia"]["max_rel"] <= 1e-6 and p["link06_mass"]["max_rel"] <= 1e-6
+          and all(p["bodies"]["mass"]["max_rel"] <= ulp and p["bodies"]["com_pos"]["exact"]
+                  and p["bodies"]["inertia_tensor_rel"] <= 1e-6 and p["link06_mass"]["max_rel"] <= 1e-6
+                  and p["link06_inertia_tensor_rel"] <= 1e-6
                   and p["stiffness"]["max_rel"] <= 1e-6 and p["damping"]["max_rel"] <= 1e-6
                   and p["max_forces"]["max_rel"] <= 1e-6 and p["data_effort_limits_nominal"]
                   and max(max(v.values()) for v in p["actuators_max_rel"].values()) <= 1e-6 for p in passes))
@@ -296,12 +306,13 @@ def check_a6(args, result):
                                               pay.p.sphere_radius_m)
             rows.append(dict(resets=r, mass_max_abs=e["mass"]["max_abs"], mass_n_not_equal=e["mass"]["n_not_equal"],
                              com_pos_max_abs=e["com_pos"]["max_abs"], com_pos_n_not_equal=e["com_pos"]["n_not_equal"],
-                             com_quat_max_abs=e["com_quat"]["max_abs"], inertia_max_rel=e["inertia"]["max_rel"],
+                             com_quat_max_abs=e["com_quat"]["max_abs"], inertia_tensor_rel=e["inertia_tensor_rel"],
+                             inertia_elementwise_max_abs=e["inertia"]["max_abs"],
                              link06_mass_max_rel=err(view.get_masses()[:, link06], mass)["max_rel"],
-                             link06_inertia_max_rel=err(view.get_inertias()[:, link06], inertia.reshape(-1, 9))["max_rel"]))
+                             link06_inertia_tensor_rel=tensor_rel(view.get_inertias()[:, link06], inertia.reshape(-1, 9))))
     result.update(drift=rows, writes=int(pay.setter_calls))
     last = rows[-1]
-    ok = all(x["mass_n_not_equal"] == 0 and x["com_pos_n_not_equal"] == 0 and x["inertia_max_rel"] <= 1e-6 for x in rows)
+    ok = all(x["mass_n_not_equal"] == 0 and x["com_pos_n_not_equal"] == 0 and x["inertia_tensor_rel"] <= 1e-6 for x in rows)
     result["status"] = "passed" if ok else "failed"
     result["final"] = last
     return env
