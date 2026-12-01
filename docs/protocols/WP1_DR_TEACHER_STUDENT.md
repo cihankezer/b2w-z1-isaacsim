@@ -161,6 +161,10 @@ New presets. Code defaults and all existing presets are unchanged. `train-t4s` /
 | Student | iteration 1000 | Estimator loss L_est decreasing; R²(ẑ vs z) ≥ 0.5 per DR-parameter probe | not specified (see note) | continue |
 | Student | final | On DR evaluation, survival and position error at most 20 % worse than the teacher's: survival_student ≥ 0.8 · survival_teacher and d_p,student ≤ 1.2 · d_p,teacher. This is the TS-A2 threshold | stop and report | student result |
 
+Teacher run 2026-11-30 (`diag-wp1-teacher-7000-20261130T185251Z-5e1321bc`, 7000 iterations, exit 0; notes 2026-12-01):
+- 1500 gate: not evaluated during the run; since the run completed, it is superseded by the final nominal T1 evaluation of `model_6999.pt` (researcher decision 2026-12-01).
+- 3000 plateau (verified at runtime, `diag-teacher-plateau-20261201T071544Z-8448eb48`): d_p_step 0.1160 → 0.1061 (−8.5 %), d_θ_step 0.7955 → 0.7474 (−6.0 %) between the blocks 2001–2500 and 2501–3000: no plateau, so no early stop (moot, the run reached 7000). The 3000 probe is pending (`evaluation/diagnostics/wp1_z_probe.py`).
+
 Measurement definitions (proposal, filled in for implementation; the gate values above are the approved part):
 - Action std: mean policy std over the 22 action dimensions, rsl_rl `Policy/mean_noise_std`, at every iteration 1–200 (the WP1 sweep's diverging runs B/C reached 1.15).
 - Episode length increasing: mean over iterations 181–200 > mean over 1–20 (B-5 windows).
