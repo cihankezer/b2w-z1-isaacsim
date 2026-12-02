@@ -17,6 +17,7 @@ from ...locomotion.velocity.config.wheeled.unitree_b2w.fetch_env_cfg import (B2W
                                                                               GRIPPER_CLOSED)
 from ..reach_b2w_z1.reach_env_cfg import UNITREE_B2W_Z1_STANDING_CFG
 
+from .arm_gains import apply_arm_gains
 from .protocol import NOMINAL_ARM_POSE, NOMINAL_BASE_POSITION_XYZ, NOMINAL_BASE_QUAT_WXYZ, NOMINAL_LEG_JOINT_POS
 
 # Nominal initial state (protocol draft.5; constants and provenance in protocol.py). Deterministic:
@@ -113,8 +114,11 @@ class StandingEnvCfg(ManagerBasedRLEnvCfg):
     recorders = RecordersCfg()
     rewards: dict = {}
     curriculum: dict = {}
+    arm_gains: str = "K0"               # arm_gains.PRESETS: K0 current (default), K1 official Z1, K2 K1 + gravity ff
+    arm_friction: float | None = None   # None: USD jointFriction (1.0, joint2 2.0); else this value on joint1..6
 
     def __post_init__(self):
+        apply_arm_gains(self)
         self.sim.dt = 0.005
         self.sim.gravity = (0.0, 0.0, -9.81)
         self.decimation = 4

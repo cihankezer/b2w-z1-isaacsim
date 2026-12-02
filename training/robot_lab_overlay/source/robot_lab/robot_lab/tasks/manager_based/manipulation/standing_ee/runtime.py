@@ -37,6 +37,22 @@ class StandingAction(ActionTerm):
         self._processed = self._raw.clone()
         # Compatibility with training/inspect_task.py's action-order audit.
         self._joint_ids = self.joint_ids
+        # K2 (arm_gains.py): nominal gravity feedforward on joint1..6, from the authored USD masses / CoMs.
+        self.arm_ids = self.joint_ids[16:]
+        self.arm_tau_ff = torch.zeros(env.num_envs, 6, device=env.device)
+        self.arm_ff = None
+        if cfg.arm_feedforward:
+            import omni.usd
+            from ..walk_reach.payload import usd_arm_inertia
+            from .arm_gains import BODIES, ArmGravityFeedforward
+            model = usd_arm_inertia(omni.usd.get_context().get_stage(), "/World/envs/env_0/Robot")
+            if tuple(model["bodies"]) != BODIES:
+                raise ValueError(f"Arm inertial body order {model['bodies']} differs from {BODIES}")
+            self.arm_ff_model = dict(bodies=list(BODIES), mass=model["mass"], com=model["com"], prim_paths=model["prim_paths"])
+            self.arm_ff = ArmGravityFeedforward(model["mass"], model["com"], device=env.device)
+            self.ff_bodies = self._asset.find_bodies(list(BODIES), preserve_order=True)[0]
+            # Nominal ratings (30 / 60 / 30 / 30 / 30 / 30 N*m); the feedforward alone is clipped to them.
+            self.arm_tau_max = self._asset.data.joint_effort_limits[:, self.arm_ids].clone()
 
     @property
     def action_dim(self):
@@ -63,6 +79,11 @@ class StandingAction(ActionTerm):
         targets = torch.cat([self._processed[:, :12], self._processed[:, 16:]], dim=1)
         self._asset.set_joint_position_target(targets, joint_ids=self.position_ids)
         self._asset.set_joint_velocity_target(self._processed[:, 12:16], joint_ids=self.wheel_ids)
+        if self.arm_ff is not None:   # every physics substep, from the current link frames
+            d = self._asset.data
+            tau = self.arm_ff(d.body_link_pos_w[:, self.ff_bodies], d.body_link_quat_w[:, self.ff_bodies])
+            self.arm_tau_ff[:] = torch.maximum(torch.minimum(tau, self.arm_tau_max), -self.arm_tau_max)
+            self._asset.set_joint_effort_target(self.arm_tau_ff, joint_ids=self.arm_ids)
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
@@ -76,6 +97,7 @@ class StandingAction(ActionTerm):
 class StandingActionCfg(ActionTermCfg):
     class_type: type = StandingAction
     asset_name: str = "robot"
+    arm_feedforward: bool = False   # set by arm_gains.apply_arm_gains (K2)
 
 
 class StandingCommand(CommandTerm):
@@ -86,6 +108,7 @@ class StandingCommand(CommandTerm):
         self.targets = [None] * env.num_envs   # None = nominal hold; set per env with assign()
         self.settled = [None] * env.num_envs
         self.initial_base = [None] * env.num_envs
+        self.initial_base_quat = [None] * env.num_envs   # base orientation at the same instant as initial_base
         self.initial_feet = [None] * env.num_envs
         self.initial_wheels = [None] * env.num_envs
         self.previous_wheels = [None] * env.num_envs
@@ -122,6 +145,7 @@ class StandingCommand(CommandTerm):
         if self.settled[i] is None or t <= 2.0 + 1e-9:
             self.settled[i] = measured
             self.initial_base[i] = d.root_pos_w[i].cpu().numpy().copy()
+            self.initial_base_quat[i] = d.root_quat_w[i].cpu().numpy().copy()
             self.initial_feet[i] = d.body_pos_w[i, self.foot_ids].cpu().numpy().copy()
             self.initial_wheels[i] = d.joint_pos[i, self.wheel_ids].cpu().numpy().copy()
             self.previous_wheels[i] = self.initial_wheels[i].copy()
@@ -297,6 +321,14 @@ class StepRecorder(RecorderTerm):
         monitor = env.termination_manager.get_term_cfg("failure").func
         action = env.action_manager.get_term("joints")
         d = robot.data
+        # Arm plant check (oracle gain study): |q - q_target|, Isaac Lab's torque estimate kp e + kd e_dot + ff at the
+        # last physics substep (an estimate for the implicit drive), its PD part, and limit hits. PhysX clips only the
+        # PD drive at the effort limit; the feedforward is a separate joint force (clipped alone in StandingAction).
+        arm_error = (d.joint_pos[:, action.arm_ids] - action.processed_actions[:, 16:]).abs()
+        tau_est, tau_max = d.computed_torque[:, action.arm_ids], d.joint_effort_limits[:, action.arm_ids]
+        tau_pd = tau_est - action.arm_tau_ff
+        payload = env.event_manager.get_term_cfg("payload").func.mass \
+            if "payload" in env.event_manager.active_terms.get("reset", []) else None
         samples = []
         for i in range(env.num_envs):
             goal = actual = body_goal = None
@@ -330,6 +362,15 @@ class StepRecorder(RecorderTerm):
                 action_command=action.raw_actions[i].tolist(), applied_joint_targets=action.processed_actions[i].tolist(),
                 foot_contact_forces=env.scene["contacts"].data.net_forces_w[i, [env.scene["contacts"].body_names.index(robot.body_names[j]) for j in cmd.foot_ids]].tolist(),
                 foot_positions_world_xyz=d.body_pos_w[i, cmd.foot_ids].tolist(),
+                arm_joint_error_rad=arm_error[i].tolist(), arm_tau_ff_nm=action.arm_tau_ff[i].tolist(),
+                arm_tau_est_nm=tau_est[i].tolist(),
+                arm_effort_limit_hit=(tau_est[i].abs() >= tau_max[i] - 1e-6).tolist(),
+                arm_pd_limit_hit=(tau_pd[i].abs() >= tau_max[i] - 1e-6).tolist(),
+                base_pos_drift_m=None if cmd.initial_base[i] is None else float(np.linalg.norm(
+                    d.root_pos_w[i].cpu().numpy() - cmd.initial_base[i])),
+                base_ori_drift_rad=None if cmd.initial_base_quat[i] is None else float(2 * np.arccos(np.clip(abs(float(
+                    np.dot(d.root_quat_w[i].cpu().numpy(), cmd.initial_base_quat[i]))), 0.0, 1.0))),
+                payload_mass_kg=0.0 if payload is None else float(payload[i]),
                 terminated=bool(env.reset_terminated[i]), truncated=bool(env.reset_time_outs[i]),
                 failure=bool(monitor.reasons[i]), failure_reason=monitor.reasons[i], **monitor.diagnostics[i]))
         env.t1_samples = samples  # copied physical states, before any automatic reset

@@ -148,6 +148,27 @@ def oracle_arm_q(target, episode_time, nominal_q, quintic, settle_s=2.0):
     return np.array([np.interp(episode_time, times, qpath[:, j]) for j in range(qpath.shape[1])])
 
 
+PAYLOAD_SEED_BASE = 4101   # --payload wp1: PayloadCfg.seed; the generator is reseeded before every batch reset
+
+
+def payload_batch_seed(seed, batch):
+    """--payload wp1: payload generator seed for one batch, a function of (target seed, batch) only, so every arm-gain
+    setting / controller draws the same masses per trial slot (an early-ending trial auto-resets its env mid-batch;
+    that env is ignored until the next batch reset)."""
+    return (PAYLOAD_SEED_BASE * 1_000_003 + int(seed)) * 1_009 + int(batch)
+
+
+def payload_cfg(spec):
+    """--payload: None for 'none'; 'wp1' = WP1 DR payload term alone (WP1 §3: P(0) = 0.2, else U[0, 2] kg at the TCP,
+    live_read as in the DR presets); a number = that fixed mass (kg) in every env."""
+    if spec == "none":
+        return None
+    from robot_lab.tasks.manager_based.manipulation.walk_reach.payload_cfg import PayloadCfg
+    if spec == "wp1":
+        return PayloadCfg(enabled=True, live_read=True, seed=PAYLOAD_SEED_BASE)
+    return PayloadCfg(enabled=True, fixed=(float(spec),), seed=PAYLOAD_SEED_BASE)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("smoke", "evaluate"), required=True)
@@ -158,6 +179,14 @@ def main():
                              "nominal privileged vector, or z_hat from the proprioceptive history); smoke always holds")
     parser.add_argument("--checkpoint", type=Path, default=None,
                         help="policy / teacher / student controller: RSL-RL model_*.pt")
+    parser.add_argument("--arm-gains", choices=("K0", "K1", "K2"), default="K0",
+                        help="Z1 arm gains (standing_ee/arm_gains.py): K0 current 100/4 (default), K1 official Z1, "
+                             "K2 K1 + nominal gravity feedforward")
+    parser.add_argument("--arm-friction", type=float, default=None,
+                        help="Arm joint1..6 PhysX joint friction coefficient (default: USD values 1.0, joint2 2.0)")
+    parser.add_argument("--payload", default="none",
+                        help="evaluate: 'none' (default, nominal T1), 'wp1' (WP1 DR payload term only, reseeded per "
+                             "batch), or a fixed mass in kg")
     parser.add_argument("--seeds", type=str, default="1101", help="evaluate: comma-separated target-sampling seeds")
     parser.add_argument("--num-envs", type=int, default=4, help="evaluate: parallel environments per batch")
     parser.add_argument("--fixed-count", type=int, default=None, help="evaluate: override the protocol count (flagged)")
@@ -171,6 +200,14 @@ def main():
         parser.error("--hold-seconds must be finite and positive")
     if args.mode != "smoke" and args.hold_seconds != 6.0:
         parser.error("--hold-seconds applies only to smoke mode")
+    if args.payload not in ("none", "wp1"):
+        try:
+            if not 0.0 <= float(args.payload) <= 2.5:
+                raise ValueError
+        except ValueError:
+            parser.error("--payload must be none, wp1 or a mass in [0, 2.5] kg")
+    if args.payload != "none" and args.mode != "evaluate":
+        parser.error("--payload applies only to evaluate mode")
     learned = args.controller in ("policy", "teacher", "student")
     if learned != (args.checkpoint is not None):
         parser.error("--checkpoint is required by, and only valid with, --controller policy / teacher / student")
@@ -223,6 +260,14 @@ def main():
         cfg.sim.device = args.device
         cfg.seed = seeds[0]
         cfg.scene.num_envs = args.num_envs if evaluate else 1
+        cfg.arm_gains, cfg.arm_friction = args.arm_gains, args.arm_friction
+        importlib.import_module(PACKAGE + ".arm_gains").apply_arm_gains(cfg)
+        payload = payload_cfg(args.payload)
+        if payload is not None:
+            from isaaclab.managers import EventTermCfg
+            from robot_lab.tasks.manager_based.manipulation.walk_reach.payload_runtime import PayloadEvent
+            cfg.payload = payload
+            cfg.events.payload = EventTermCfg(func=PayloadEvent, mode="reset")   # after root / joints, as in WP1
         env = gym.make(protocol.TASK_ID, cfg=cfg).unwrapped
         robot = env.scene["robot"]
         action = env.action_manager.get_term("joints")
@@ -326,6 +371,12 @@ def main():
             unresolved_colliders=[dict(path=s["path"], issue=s["issue"]) for shapes in model.shapes.values()
                                   for s in shapes if not s.get("resolved", True)],
             resolved_env_config=cfg.to_dict(), source_snapshot="source/", runtime_validation="in_progress")
+        metadata.update(arm_gains=args.arm_gains, arm_friction=args.arm_friction,
+                        arm_feedforward_model=getattr(action, "arm_ff_model", None) if action.arm_ff is not None else None)
+        if payload is not None:
+            metadata.update(payload_mass_kg="per reset (seed-*/steps.csv payload_mass_kg)", payload=dict(
+                spec=args.payload, config=payload.to_dict(),
+                reseed="payload generator reseeded before every batch reset with eval_t1.payload_batch_seed(seed, batch)"))
         dump_yaml(str(args.out/"run_config.yaml"), metadata)
         # Plain JSON interface for the validation harness; full config stays in YAML.
         interface = {k: v for k, v in metadata.items() if k not in ("actuator_config", "resolved_env_config")}
@@ -383,6 +434,8 @@ def main():
             for b, batch in enumerate(batches):
                 for i in range(env.num_envs):
                     command.assign(i, batch[i] if i < len(batch) else None)
+                if payload is not None:
+                    env.event_manager.get_term_cfg("payload").func.generator.manual_seed(payload_batch_seed(seed, b))
                 with torch.inference_mode():
                     env.reset()
                 active = [new_trial(t, len(trials)+i, b, i) for i, t in enumerate(batch)]
