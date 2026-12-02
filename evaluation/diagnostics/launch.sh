@@ -13,7 +13,7 @@ IMAGE_ID=$(docker image inspect "$IMAGE_TAG" --format '{{.Id}}') || { echo "miss
 GPU_UUID=${ISAAC_GPU_UUID:-$(awk '/uuid:/{print $2; exit}' "$ROOT/config.yaml")}
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)-$(head -c4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 RUN="$ROOT/repos/robot_lab/logs/$TASK/diag-$LABEL-$STAMP"
-NAME="b2w-$TASK-diag-$LABEL-$STAMP"
+NAME="b2w-${TASK//\//-}-diag-$LABEL-$STAMP"   # LAUNCH_TASK may be a subdirectory (wp1/oracle-gains)
 mkdir -p "$RUN"/{artifacts,cache/{main,computecache,logs,config,data,pkg}}
 chmod -R 777 "$RUN"  # this new run directory only; the container runs as UID 1234
 CMD=(docker run --rm --name "$NAME" --shm-size=2g --stop-timeout 10 --entrypoint /isaac-sim/python.sh
